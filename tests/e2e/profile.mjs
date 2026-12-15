@@ -60,7 +60,7 @@ export const scenarios = {
     await page.getByLabel("Аллергии").fill("орехи");
     await page.getByLabel("Аллергии").press("Enter");
     await page.getByRole("button", { name: "Сохранить" }).click();
-    await page.getByText("Профиль сохранён").waitFor(T);
+    await page.getByText("Профиль сохранён").last().waitFor(T);
     await page.getByRole("heading", { name: "Мои пати" }).waitFor(T);
 
     const copy = w.backend.get("parties/p1/members/anya");

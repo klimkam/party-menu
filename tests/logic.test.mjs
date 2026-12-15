@@ -1,0 +1,107 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  normalize,
+  parseTerms,
+  termMatches,
+  flagIngredient,
+  mergeIngredients,
+  shoppingListText,
+} from "../js/logic.js";
+
+test("normalize: регистр, ё→е и пробелы", () => {
+  assert.equal(normalize("  Ёж  ЕЛКА "), "еж елка");
+  assert.equal(normalize(""), "");
+  assert.equal(normalize(undefined), "");
+});
+
+test("parseTerms: делит по запятой, ; и переводу строки, убирает пустое и дубли", () => {
+  assert.deepEqual(parseTerms("Арахис, молоко;  ЯЙЦА\nарахис"), ["Арахис", "молоко", "ЯЙЦА"]);
+  assert.deepEqual(parseTerms(" , ;; "), []);
+});
+
+test("termMatches: основа слова и порядок слов", () => {
+  assert.equal(termMatches("арахисовая паста", "арахис"), true);
+  assert.equal(termMatches("Молока", "молоко"), true);
+  assert.equal(termMatches("Яйца", "яйцо"), true);
+  assert.equal(termMatches("грецкие орехи", "орехи"), true);
+  assert.equal(termMatches("орехи", "грецкие орехи"), true);
+  assert.equal(termMatches("Сыр", "сыр"), true);
+  assert.equal(termMatches("ЁЛКА", "елка"), true);
+});
+
+test("termMatches: не путает разные продукты и пустые строки", () => {
+  assert.equal(termMatches("подсолнечное масло", "сливочное масло"), false);
+  assert.equal(termMatches("сырок", "сыр"), false);
+  assert.equal(termMatches("", "арахис"), false);
+  assert.equal(termMatches("арахис", ""), false);
+  assert.equal(termMatches("арахис", " , "), false);
+});
+
+test("flagIngredient: аллергия красная, «не ем» жёлтая, один человек — один раз", () => {
+  const A = { uid: "a", nickname: "Аня", allergies: ["арахис"], avoids: [] };
+  const B = { uid: "b", nickname: "Боря", allergies: [], avoids: ["арахис", "кинза"] };
+  const C = { uid: "c", nickname: "Вера", allergies: ["арахис"], avoids: ["арахис"] };
+  const D = { uid: "d", nickname: "Гена", allergies: ["молоко"], avoids: [] };
+  const r = flagIngredient("арахисовая паста", [A, B, C, D]);
+  assert.deepEqual(r.allergic.map((h) => h.uid), ["a", "c"]);
+  assert.deepEqual(r.avoiding, [{ uid: "b", nickname: "Боря", term: "арахис" }]);
+  assert.deepEqual(r.allergic[0], { uid: "a", nickname: "Аня", term: "арахис" });
+});
+
+test("flagIngredient: ничего не находит — пустые списки", () => {
+  const A = { uid: "a", nickname: "Аня", allergies: ["арахис"], avoids: [] };
+  assert.deepEqual(flagIngredient("мука", [A]), { allergic: [], avoiding: [] });
+  assert.deepEqual(flagIngredient("мука", []), { allergic: [], avoiding: [] });
+});
+
+test("flagIngredient: молоко добавлено в профиль — «Молока» подсвечивается", () => {
+  const before = { uid: "b", nickname: "Боря", allergies: [], avoids: [] };
+  const after = { ...before, allergies: ["молоко"] };
+  assert.equal(flagIngredient("Молока", [before]).allergic.length, 0);
+  assert.equal(flagIngredient("Молока", [after]).allergic.length, 1);
+});
+
+test("mergeIngredients: варианты записи одного ингредиента — один пункт", () => {
+  const dishes = [
+    { id: "d1", name: "Плов", ownerId: "a", ingredients: ["Лук", "Морковь", "лук"] },
+    { id: "d2", name: "Салат", ownerId: "b", ingredients: ["лук ", "ЛУК", "Арахис"] },
+  ];
+  const merged = mergeIngredients(dishes);
+  assert.deepEqual(merged.map((m) => m.key), ["арахис", "лук", "морковь"]);
+  const onion = merged.find((m) => m.key === "лук");
+  assert.equal(onion.name, "Лук");
+  assert.deepEqual(onion.dishes, [
+    { id: "d1", name: "Плов" },
+    { id: "d2", name: "Салат" },
+  ]);
+});
+
+test("mergeIngredients: ё/е считаются одним ингредиентом, пустые пропускаются", () => {
+  const dishes = [{ id: "d1", name: "X", ownerId: "a", ingredients: ["Ёлка", "елка", "  ", ""] }];
+  const merged = mergeIngredients(dishes);
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].key, "елка");
+});
+
+test("mergeIngredients: HTML остаётся обычной строкой", () => {
+  const dishes = [{ id: "d1", name: "X", ownerId: "a", ingredients: ["<b>x</b>"] }];
+  assert.equal(mergeIngredients(dishes)[0].name, "<b>x</b>");
+});
+
+test("shoppingListText: заголовок, пункты, кто принесёт", () => {
+  const dishes = [
+    { id: "d1", name: "Плов", ownerId: "a", ingredients: ["Лук", "Морковь"] },
+    { id: "d2", name: "Салат", ownerId: "b", ingredients: ["лук"] },
+  ];
+  const members = [
+    { uid: "a", nickname: "Аня" },
+    { uid: "b", nickname: "Боря" },
+  ];
+  const claims = { a: ["лук"], b: ["лук"] };
+  const text = shoppingListText("Новый год", mergeIngredients(dishes), claims, members);
+  assert.equal(
+    text,
+    ["Продукты — Новый год", "", "[ ] Лук — Плов, Салат (принесёт: Аня, Боря)", "[ ] Морковь — Плов", ""].join("\n"),
+  );
+});

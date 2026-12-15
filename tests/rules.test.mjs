@@ -71,6 +71,11 @@ test("чужак видит пати по id, но не список пати и
   await assertFails(getDocs(collection(as("X"), `parties/${P}/members`)));
 });
 
+test("чужак может прочитать только свою (даже отсутствующую) запись участника", async () => {
+  await assertSucceeds(getDoc(doc(as("X"), `parties/${P}/members/X`)));
+  await assertFails(getDoc(doc(as("X"), `parties/${P}/members/G`)));
+});
+
 test("участник читает блюда и участников", async () => {
   await assertSucceeds(getDocs(collection(as("G"), `parties/${P}/dishes`)));
   await assertSucceeds(getDocs(collection(as("G"), `parties/${P}/members`)));

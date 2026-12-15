@@ -107,7 +107,9 @@ service cloud.firestore {
       allow delete: if signedIn() && resource.data.ownerId == me();
 
       match /members/{memberId} {
-        allow read: if isMember(pid);
+        // Участники видят всех; свою запись (в том числе отсутствующую) можно прочитать всегда,
+        // чтобы при входе узнать «я уже здесь?», а после кика увидеть, что записи больше нет.
+        allow read: if isMember(pid) || (signedIn() && memberId == me());
 
         // Вход гостем (пати существует, не забанен) или запись владельца при создании пати.
         // getAfter: в batch создания пати документ пати ещё не существует «до» записи.

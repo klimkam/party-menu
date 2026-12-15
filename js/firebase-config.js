@@ -9,7 +9,7 @@ export const firebaseConfig = {
 
 // Web client ID для входа через Google Identity Services (Firebase Console → Authentication → Sign-in method →
 // Google → Web SDK configuration → Web client ID). Это тоже не секрет. Пусто — вход через окно Firebase.
-export const googleClientId = "";
+export const googleClientId = "1035794178427-uia8gvuv961rhm43p6he4vki1s1mm82t.apps.googleusercontent.com";
 
 export function isConfigured() {
   return !Object.values(firebaseConfig).some((v) => String(v).startsWith("YOUR_"));

@@ -16,7 +16,7 @@ const GSI_STUB = `window.google = { accounts: { oauth2: { initTokenClient(cfg) {
 async function useGoogleIdentity(page) {
   await page.route("**/js/firebase-config.js", async (r) => {
     const res = await r.fetch();
-    const body = (await res.text()).replace('googleClientId = ""', 'googleClientId = "test-client.apps.googleusercontent.com"');
+    const body = (await res.text()).replace(/googleClientId = "[^"]*"/, 'googleClientId = "test-client.apps.googleusercontent.com"');
     await r.fulfill({ response: res, body });
   });
   await page.route("https://accounts.google.com/gsi/client", (r) => r.fulfill({ contentType: "text/javascript", body: GSI_STUB }));

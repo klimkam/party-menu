@@ -63,6 +63,12 @@ export class World {
     await context.route("**/js/vendor/firebase.js", (r) =>
       r.fulfill({ path: FAKE_SDK, contentType: "text/javascript; charset=utf-8" }),
     );
+    // Тесты не зависят от настоящего Client ID из репозитория: по умолчанию вход идёт через (фейковое) окно Firebase.
+    await context.route("**/js/firebase-config.js", async (r) => {
+      const res = await r.fetch();
+      const body = (await res.text()).replace(/googleClientId = "[^"]*"/, 'googleClientId = ""');
+      await r.fulfill({ response: res, body });
+    });
     await context.addInitScript(([uid, n]) => {
       window.__TEST_USER = { uid, name: n };
     }, [key, name]);

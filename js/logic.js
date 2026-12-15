@@ -96,3 +96,12 @@ export function shoppingListText(partyName, merged, claims, members) {
   }
   return lines.join("\n") + "\n";
 }
+
+/** Русская форма по числу: plural(2, ["блюдо","блюда","блюд"]) → "блюда". */
+export function plural(n, forms) {
+  const m10 = n % 10;
+  const m100 = n % 100;
+  if (m10 === 1 && m100 !== 11) return forms[0];
+  if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return forms[1];
+  return forms[2];
+}

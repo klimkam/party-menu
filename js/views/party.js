@@ -7,13 +7,12 @@ import { watchParty, leaveParty, deleteParty, forgetParty } from "../store.js";
 import { openInvite } from "./invite.js";
 import { renderMenu } from "./menu.js";
 import { renderGuests } from "./guests.js";
-
-const stub = (text) => (root) => root.append(h("div", { class: "empty" }, h("p", {}, text)));
+import { renderShop } from "./shop.js";
 
 export const TABS = [
   { key: "menu", label: "Меню", icon: "menu", render: renderMenu },
   { key: "guests", label: "Гости", icon: "guests", render: renderGuests },
-  { key: "shop", label: "Продукты", icon: "cart", render: stub("Здесь появится список продуктов.") },
+  { key: "shop", label: "Продукты", icon: "cart", render: renderShop },
 ];
 
 // Подписка переживает переключение вкладок (роутер пересоздаёт экран): закрываем её с небольшой задержкой.

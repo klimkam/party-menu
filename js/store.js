@@ -259,3 +259,15 @@ export function banMember(pid, member) {
 export function unbanMember(pid, uid) {
   return deleteDoc(doc(db, `parties/${pid}/bans/${uid}`));
 }
+
+// ---------- «кто принесёт» ----------
+
+/** Отметить/снять «принесу я» для ингредиента (key — normalize(ингредиента)). Хранится в claims/{uid}.items. */
+export async function setClaim(pid, uid, key, on) {
+  const ref = doc(db, `parties/${pid}/claims/${uid}`);
+  const snap = await getDoc(ref);
+  const items = new Set(snap.exists() ? asList(snap.data().items) : []);
+  if (on) items.add(key);
+  else items.delete(key);
+  await setDoc(ref, { items: [...items] });
+}

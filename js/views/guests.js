@@ -1,16 +1,9 @@
 // Вкладка «Гости»: участники с аллергиями; у организатора — кик, бан и список забаненных.
 import { h, confirmDialog, toast } from "../ui.js";
 import { icon } from "../icons.js";
+import { plural } from "../logic.js";
 import { kickMember, banMember, unbanMember } from "../store.js";
 import { openInvite } from "./invite.js";
-
-function plural(n, forms) {
-  const m10 = n % 10;
-  const m100 = n % 100;
-  if (m10 === 1 && m100 !== 11) return forms[0];
-  if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return forms[1];
-  return forms[2];
-}
 
 async function moderate(ctx, member, kind) {
   const ban = kind === "ban";

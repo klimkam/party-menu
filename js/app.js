@@ -5,12 +5,17 @@ import { route, setGuard, start, rerender } from "./router.js";
 import { loginView, setupView, loadingView, loadErrorView } from "./views/login.js";
 import { partiesView } from "./views/parties.js";
 import { profileView } from "./views/profile.js";
+import { partyView } from "./views/party.js";
+import { joinView } from "./views/join.js";
 import { loadProfile } from "./store.js";
 
 const root = document.getElementById("app");
 
 route("/", partiesView);
 route("/profile", profileView);
+route("/party/:id", partyView);
+route("/party/:id/:tab", partyView);
+route("/join/:id", joinView);
 
 setGuard(() => {
   if (!configured) return setupView;

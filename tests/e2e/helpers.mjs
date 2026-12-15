@@ -91,7 +91,7 @@ export async function signIn(page) {
 }
 
 /** Войти и пройти первичное заполнение профиля. */
-export async function register(page, nickname, { allergies = [], avoids = [] } = {}) {
+export async function register(page, nickname, { allergies = [], avoids = [], heading = "Мои пати" } = {}) {
   await signIn(page);
   await page.getByRole("heading", { name: "Как вас зовут?" }).waitFor({ timeout: 8000 });
   await page.getByLabel("Ник").fill(nickname);
@@ -102,7 +102,29 @@ export async function register(page, nickname, { allergies = [], avoids = [] } =
     }
   }
   await page.getByRole("button", { name: "Сохранить и продолжить" }).click();
-  await page.getByRole("heading", { name: "Мои пати" }).waitFor({ timeout: 8000 });
+  if (heading) await page.getByRole("heading", { name: heading }).waitFor({ timeout: 8000 });
+}
+
+/** Создать пати с главного экрана; вернёт id (берётся из адреса). */
+export async function createParty(page, name) {
+  await page.getByRole("button", { name: "Создать пати" }).click();
+  await page.getByLabel("Название").fill(name);
+  await page.getByRole("button", { name: "Создать", exact: true }).click();
+  await page.getByRole("heading", { name }).waitFor({ timeout: 8000 });
+  return page.url().split("#/party/")[1].split("/")[0];
+}
+
+/** Ссылка-приглашение так, как её строит приложение (с ?emulator). */
+export const inviteLink = (w, pid) => `${w.base}/?emulator#/join/${pid}`;
+
+/** Гость заходит по ссылке, заполняет профиль и вступает. */
+export async function joinAs(w, key, nickname, pid, profile = {}) {
+  const page = await w.user(key, nickname);
+  await page.goto(inviteLink(w, pid));
+  await register(page, nickname, { ...profile, heading: null });
+  await page.getByRole("button", { name: "Присоединиться" }).click();
+  await page.getByRole("link", { name: "Меню" }).waitFor({ timeout: 8000 });
+  return page;
 }
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

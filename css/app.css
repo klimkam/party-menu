@@ -257,3 +257,7 @@ a { color: var(--blue); }
 
 .profile-link { max-width: 190px; }
 .profile-link .nick { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.empty[hidden] { display: none; }
+.invite-link { font-size: 14px; }
+.ticket .bottom svg { width: 22px; height: 22px; transform: rotate(180deg); flex: none; }

@@ -1,6 +1,18 @@
 // Все операции с Firestore. Экраны Firebase напрямую не трогают.
 import { db } from "./firebase.js";
-import { doc, collection, getDoc, getDocs, setDoc, updateDoc } from "./vendor/firebase.js";
+import {
+  doc,
+  collection,
+  getDoc,
+  getDocs,
+  setDoc,
+  updateDoc,
+  deleteDoc,
+  onSnapshot,
+  writeBatch,
+  query,
+  where,
+} from "./vendor/firebase.js";
 
 const asList = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === "string") : []);
 
@@ -27,4 +39,168 @@ export async function saveProfile(uid, profile) {
   const mine = await getDocs(collection(db, `users/${uid}/parties`));
   await Promise.allSettled(mine.docs.map((d) => updateDoc(doc(db, `parties/${d.id}/members/${uid}`), data)));
   return data;
+}
+
+// ---------- пати ----------
+
+/** Случайный id (24 символа, ~124 бита): он же секрет ссылки-приглашения. */
+export function newId() {
+  const bytes = new Uint8Array(24);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => "abcdefghijklmnopqrstuvwxyz0123456789"[b % 36]).join("");
+}
+
+const memberDoc = (profile, uid, role) => ({ uid, nickname: profile.nickname, allergies: profile.allergies, avoids: profile.avoids, role });
+
+// Правила считают get() на каждую запись, поэтому чужие записи удаляем небольшими пачками.
+async function commitChunked(ops, size = 8) {
+  for (let i = 0; i < ops.length; i += size) {
+    const batch = writeBatch(db);
+    for (const op of ops.slice(i, i + size)) op(batch);
+    await batch.commit();
+  }
+}
+
+/** Создаёт пати и делает создателя организатором. Возвращает id. */
+export async function createParty(user, profile, name) {
+  const id = newId();
+  const batch = writeBatch(db);
+  batch.set(doc(db, `parties/${id}`), { name, ownerId: user.uid });
+  batch.set(doc(db, `parties/${id}/members/${user.uid}`), memberDoc(profile, user.uid, "owner"));
+  batch.set(doc(db, `users/${user.uid}/parties/${id}`), { name, role: "owner" });
+  await batch.commit();
+  return id;
+}
+
+/** Название пати по id (для экрана приглашения) или null, если её нет. */
+export async function getPartyName(pid) {
+  const snap = await getDoc(doc(db, `parties/${pid}`));
+  return snap.exists() ? snap.data().name : null;
+}
+
+/** 'missing' — нет такой пати; 'member' — уже участник; 'banned' — закрыт доступ; 'open' — можно вступить. */
+export async function getJoinState(uid, pid) {
+  const party = await getDoc(doc(db, `parties/${pid}`));
+  if (!party.exists()) return "missing";
+  if ((await getDoc(doc(db, `parties/${pid}/members/${uid}`))).exists()) return "member";
+  if ((await getDoc(doc(db, `parties/${pid}/bans/${uid}`))).exists()) return "banned";
+  return "open";
+}
+
+/** Вступает гостем. 'joined' | 'already' (роль не трогаем) | 'banned' | 'missing'. */
+export async function joinParty(user, profile, pid) {
+  const state = await getJoinState(user.uid, pid);
+  if (state === "missing" || state === "banned") return state;
+  const name = await getPartyName(pid);
+  if (state === "member") {
+    const me = await getDoc(doc(db, `parties/${pid}/members/${user.uid}`));
+    await setDoc(doc(db, `users/${user.uid}/parties/${pid}`), { name, role: me.data().role });
+    return "already";
+  }
+  const batch = writeBatch(db);
+  batch.set(doc(db, `parties/${pid}/members/${user.uid}`), memberDoc(profile, user.uid, "guest"));
+  batch.set(doc(db, `users/${user.uid}/parties/${pid}`), { name, role: "guest" });
+  await batch.commit();
+  return "joined";
+}
+
+/** Гость выходит: вместе с ним уходят его блюда и отметки «принесу». */
+export async function leaveParty(uid, pid) {
+  const mine = await getDocs(query(collection(db, `parties/${pid}/dishes`), where("ownerId", "==", uid)));
+  const batch = writeBatch(db);
+  mine.docs.forEach((d) => batch.delete(doc(db, `parties/${pid}/dishes/${d.id}`)));
+  batch.delete(doc(db, `parties/${pid}/claims/${uid}`));
+  batch.delete(doc(db, `parties/${pid}/members/${uid}`));
+  batch.delete(doc(db, `users/${uid}/parties/${pid}`));
+  await batch.commit();
+}
+
+/** Организатор удаляет пати целиком. Своя запись и сама пати уходят последним batch. */
+export async function deleteParty(pid, myUid) {
+  const [members, dishes, claims, bans] = await Promise.all(
+    ["members", "dishes", "claims", "bans"].map((n) => getDocs(collection(db, `parties/${pid}/${n}`))),
+  );
+  const ops = [];
+  for (const m of members.docs) if (m.id !== myUid) ops.push((b) => b.delete(doc(db, `users/${m.id}/parties/${pid}`)));
+  dishes.docs.forEach((d) => ops.push((b) => b.delete(d.ref)));
+  claims.docs.forEach((d) => ops.push((b) => b.delete(d.ref)));
+  bans.docs.forEach((d) => ops.push((b) => b.delete(d.ref)));
+  for (const m of members.docs) if (m.id !== myUid) ops.push((b) => b.delete(m.ref));
+  await commitChunked(ops);
+  const last = writeBatch(db);
+  last.delete(doc(db, `parties/${pid}/members/${myUid}`));
+  last.delete(doc(db, `users/${myUid}/parties/${pid}`));
+  last.delete(doc(db, `parties/${pid}`));
+  await last.commit();
+}
+
+/** Убрать у себя запись о пати, которой больше нет. */
+export function forgetParty(uid, pid) {
+  return deleteDoc(doc(db, `users/${uid}/parties/${pid}`)).catch(() => {});
+}
+
+/**
+ * «Мои пати» в реальном времени. При первой загрузке записи, у которых пати или членство
+ * исчезли (удалили, кикнули), чистятся и передаются в onRemoved(name).
+ */
+export function watchMyParties(uid, cb, onRemoved) {
+  let first = true;
+  return onSnapshot(
+    collection(db, `users/${uid}/parties`),
+    async (snap) => {
+      let list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      if (first) {
+        first = false;
+        const alive = await Promise.all(
+          list.map(async (p) => {
+            const [party, me] = await Promise.all([getDoc(doc(db, `parties/${p.id}`)), getDoc(doc(db, `parties/${p.id}/members/${uid}`))]);
+            return party.exists() && me.exists();
+          }),
+        );
+        list.filter((_, i) => !alive[i]).forEach((p) => (forgetParty(uid, p.id), onRemoved && onRemoved(p.name)));
+        list = list.filter((_, i) => alive[i]);
+      }
+      cb(list.sort((a, b) => a.name.localeCompare(b.name, "ru")));
+    },
+    (e) => console.warn(e),
+  );
+}
+
+/**
+ * Подписка на всё содержимое пати. Когда пати удалена или нас убрали — onDenied() (один раз).
+ * handlers: onParty({id, name, ownerId}), onMembers(Member[]), onDishes(Dish[]), onClaims({uid: ключи[]}), onDenied().
+ */
+export function watchParty(pid, uid, handlers) {
+  const unsubs = [];
+  let dead = false;
+  const stop = () => {
+    dead = true;
+    unsubs.forEach((u) => u());
+  };
+  const deny = () => {
+    if (dead) return;
+    stop();
+    handlers.onDenied();
+  };
+  const list = (snap) => snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  unsubs.push(onSnapshot(doc(db, `parties/${pid}`), (s) => (s.exists() ? handlers.onParty({ id: pid, ...s.data() }) : deny()), deny));
+  unsubs.push(onSnapshot(doc(db, `parties/${pid}/members/${uid}`), (s) => !s.exists() && deny(), deny));
+  unsubs.push(onSnapshot(collection(db, `parties/${pid}/members`), (s) => handlers.onMembers(list(s).map(normalizeMember)), deny));
+  unsubs.push(onSnapshot(collection(db, `parties/${pid}/dishes`), (s) => handlers.onDishes(list(s).map(normalizeDish)), deny));
+  unsubs.push(
+    onSnapshot(
+      collection(db, `parties/${pid}/claims`),
+      (s) => handlers.onClaims(Object.fromEntries(s.docs.map((d) => [d.id, asList(d.data().items)]))),
+      deny,
+    ),
+  );
+  return stop;
+}
+
+function normalizeMember(m) {
+  return { uid: m.id, role: m.role === "owner" ? "owner" : "guest", ...normalizeProfile(m) };
+}
+
+function normalizeDish(d) {
+  return { id: d.id, name: String(d.name ?? ""), ownerId: d.ownerId, ingredients: asList(d.ingredients), createdAt: d.createdAt || 0 };
 }

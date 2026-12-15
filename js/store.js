@@ -55,8 +55,9 @@ export function newId() {
 
 const memberDoc = (profile, uid, role) => ({ uid, nickname: profile.nickname, allergies: profile.allergies, avoids: profile.avoids, role });
 
-// Правила считают get() на каждую запись, поэтому чужие записи удаляем небольшими пачками.
-async function commitChunked(ops, size = 8) {
+// Правила считают get() на каждую запись (у администратора — до четырёх), а в одном batch их не больше 20,
+// поэтому чужие записи удаляем небольшими пачками.
+async function commitChunked(ops, size = 4) {
   for (let i = 0; i < ops.length; i += size) {
     const batch = writeBatch(db);
     for (const op of ops.slice(i, i + size)) op(batch);
@@ -157,14 +158,21 @@ export function watchMyParties(uid, cb, onRemoved) {
       let list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
       if (first) {
         first = false;
-        const alive = await Promise.all(
+        const roles = await Promise.all(
           list.map(async (p) => {
             const [party, me] = await Promise.all([getDoc(doc(db, `parties/${p.id}`)), getDoc(doc(db, `parties/${p.id}/members/${uid}`))]);
-            return party.exists() && me.exists();
+            return party.exists() && me.exists() ? normalizeMember({ id: uid, ...me.data() }).role : null;
           }),
         );
-        list.filter((_, i) => !alive[i]).forEach((p) => (forgetParty(uid, p.id), onRemoved && onRemoved(p.name)));
-        list = list.filter((_, i) => alive[i]);
+        list.filter((_, i) => !roles[i]).forEach((p) => (forgetParty(uid, p.id), onRemoved && onRemoved(p.name)));
+        // Организатор мог назначить или снять администратора: подтягиваем настоящую роль в свою копию «Мои пати».
+        list.forEach((p, i) => {
+          if (roles[i] && roles[i] !== p.role) {
+            setDoc(doc(db, `users/${uid}/parties/${p.id}`), { name: p.name, role: roles[i] }).catch((e) => console.warn(e));
+            p.role = roles[i];
+          }
+        });
+        list = list.filter((_, i) => roles[i]);
       }
       cb(list.sort((a, b) => a.name.localeCompare(b.name, "ru")));
     },
@@ -213,7 +221,7 @@ export function watchParty(pid, uid, handlers) {
 }
 
 function normalizeMember(m) {
-  return { uid: m.id, role: m.role === "owner" ? "owner" : "guest", ...normalizeProfile(m) };
+  return { uid: m.id, role: m.role === "owner" || m.role === "admin" ? m.role : "guest", ...normalizeProfile(m) };
 }
 
 function normalizeDish(d) {
@@ -318,18 +326,24 @@ export function deleteDish(pid, id) {
   return deleteDoc(doc(db, `parties/${pid}/dishes/${id}`));
 }
 
-// ---------- модерация (организатор) ----------
+// ---------- модерация (организатор и администратор) ----------
 
-// Участник уходит вместе со своими блюдами и отметками; запись члена и «Мои пати» удаляются последними.
+// Участник уходит вместе со своими блюдами и отметками. Запись участника удаляется последней: правила
+// администратора смотрят на роль в ней, пока удаляются отметки и «Мои пати».
 async function removeMember(pid, uid, firstOps = []) {
   const dishes = await getDocs(query(collection(db, `parties/${pid}/dishes`), where("ownerId", "==", uid)));
   await commitChunked([
     ...firstOps,
     ...dishes.docs.map((d) => (b) => b.delete(d.ref)),
     (b) => b.delete(doc(db, `parties/${pid}/claims/${uid}`)),
-    (b) => b.delete(doc(db, `parties/${pid}/members/${uid}`)),
     (b) => b.delete(doc(db, `users/${uid}/parties/${pid}`)),
+    (b) => b.delete(doc(db, `parties/${pid}/members/${uid}`)),
   ]);
+}
+
+/** Организатор назначает участника администратором (on = true) или снимает с него права. */
+export function setAdmin(pid, uid, on) {
+  return updateDoc(doc(db, `parties/${pid}/members/${uid}`), { role: on ? "admin" : "guest" });
 }
 
 /** Кик: человек может вернуться по ссылке. */

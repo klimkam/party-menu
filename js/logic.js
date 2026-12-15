@@ -153,3 +153,27 @@ export function sameSummary(a, b) {
   if (!a || !b) return false;
   return SUMMARY_KEYS.every((k) => JSON.stringify(a[k]) === JSON.stringify(b[k]));
 }
+
+// ---------- роли ----------
+// owner — организатор; admin — администратор, которого назначил организатор; guest — обычный гость.
+
+/** Организатор или администратор: правят блюда всех, выгоняют гостей, печатают список. */
+export function isStaff(role) {
+  return role === "owner" || role === "admin";
+}
+
+/** Может ли участник с ролью `role` выгнать участника с ролью `target` (не себя). */
+export function canKick(role, target) {
+  if (role === "owner") return target !== "owner";
+  if (role === "admin") return target === "guest";
+  return false;
+}
+
+const ROLE_ORDER = { owner: 0, admin: 1, guest: 2 };
+
+/** Организатор, затем администраторы, затем гости; внутри роли — по нику. */
+export function sortMembers(members) {
+  return [...members].sort(
+    (a, b) => (ROLE_ORDER[a.role] ?? 2) - (ROLE_ORDER[b.role] ?? 2) || a.nickname.localeCompare(b.nickname, "ru"),
+  );
+}

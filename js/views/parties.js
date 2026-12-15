@@ -46,7 +46,7 @@ function ticket(p) {
       h("div", { class: "bottom" },
         h("span", { class: "notch l" }),
         h("span", { class: "notch r" }),
-        h("span", { class: "badge" }, p.role === "owner" ? "Вы организатор" : "Вы гость"),
+        h("span", { class: "badge" }, p.role === "owner" ? "Вы организатор" : p.role === "admin" ? "Вы администратор" : "Вы гость"),
         icon("back"),
       ),
     ),

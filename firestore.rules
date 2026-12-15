@@ -4,7 +4,10 @@ rules_version = '2';
 //  - id пати случайный и служит секретом приглашения: прочитать саму пати по id может любой вошедший
 //    (чтобы показать название на экране «Присоединиться»), но перечислить пати нельзя.
 //  - содержимое пати (участники, блюда, отметки) видят только участники.
-//  - организатор (parties/{pid}.ownerId) правит и удаляет любые блюда, кикает и банит.
+//  - организатор (parties/{pid}.ownerId) правит и удаляет любые блюда, кикает, банит, назначает и снимает
+//    администраторов (members/{uid}.role == 'admin') и удаляет пати.
+//  - администратор правит и удаляет любые блюда и кикает обычных гостей (role == 'guest'); банить, видеть баны,
+//    удалять пати и назначать администраторов он не может. Роль admin выдаёт только организатор.
 //  - parties/{pid}/card/summary — публичная сводка для билета приглашения (название, организатор, числа,
 //    названия блюд, набор аллергий без имён). Её читает любой, кто знает id пати, и даже без входа; пишут участники.
 //    Сами данные участников и блюд по-прежнему видят только участники.
@@ -39,6 +42,15 @@ service cloud.firestore {
       return signedIn() && get(partyPath(pid)).data.ownerId == me();
     }
 
+    // Роль участника по его записи. Если записи нет, get() даёт ошибку, и условие не выполняется.
+    function memberRole(pid, u) {
+      return get(memberPath(pid, u)).data.role;
+    }
+
+    function isPartyAdmin(pid) {
+      return signedIn() && memberRole(pid, me()) == 'admin';
+    }
+
     function validName(v, max) {
       return v is string && v.size() > 0 && v.size() <= max;
     }
@@ -63,7 +75,7 @@ service cloud.firestore {
         && d.keys().hasAll(['uid', 'nickname', 'allergies', 'avoids', 'role'])
         && d.uid == u
         && validProfileData(d)
-        && d.role in ['owner', 'guest'];
+        && d.role in ['owner', 'admin', 'guest'];
     }
 
     function validDishData(d) {
@@ -99,9 +111,13 @@ service cloud.firestore {
         allow create, update: if signedIn() && me() == userId
           && request.resource.data.keys().hasOnly(['name', 'role'])
           && validName(request.resource.data.name, 80)
-          && request.resource.data.role in ['owner', 'guest'];
-        // сам пользователь или организатор пати (убрать запись у кикнутого)
-        allow delete: if signedIn() && (me() == userId || isPartyOwner(pid));
+          && request.resource.data.role in ['owner', 'admin', 'guest'];
+        // сам пользователь; организатор пати (убрать запись у кикнутого); администратор — только у обычного гостя
+        allow delete: if signedIn() && (
+          me() == userId
+          || isPartyOwner(pid)
+          || (isPartyAdmin(pid) && memberRole(pid, userId) == 'guest')
+        );
       }
     }
 
@@ -136,16 +152,26 @@ service cloud.firestore {
             || (request.resource.data.role == 'owner' && getAfter(partyPath(pid)).data.ownerId == me())
           );
 
-        // Свою запись можно править, но не роль.
+        // Свою запись можно править, но не роль. Организатор меняет у других только роль: guest ⇄ admin.
         allow update: if signedIn()
-          && memberId == me()
           && validMemberData(request.resource.data, memberId)
-          && request.resource.data.role == resource.data.role;
+          && (
+            (memberId == me() && request.resource.data.role == resource.data.role)
+            || (
+              memberId != me()
+              && isPartyOwner(pid)
+              && resource.data.role in ['guest', 'admin']
+              && request.resource.data.role in ['guest', 'admin']
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role'])
+            )
+          );
 
-        // Выйти (гость), кикнуть (организатор), либо организатор уходит вместе с удалением пати.
+        // Выйти (гость или администратор), кикнуть (организатор — любого, администратор — обычного гостя),
+        // либо организатор уходит вместе с удалением пати.
         allow delete: if signedIn() && (
           (memberId == me() && resource.data.role != 'owner')
           || (memberId != me() && isPartyOwner(pid))
+          || (memberId != me() && resource.data.role == 'guest' && isPartyAdmin(pid))
           || (memberId == me() && resource.data.role == 'owner' && !existsAfter(partyPath(pid)))
         );
       }
@@ -156,11 +182,11 @@ service cloud.firestore {
           && request.resource.data.ownerId == me()
           && validDishData(request.resource.data);
         allow update: if signedIn()
-          && ((resource.data.ownerId == me() && isMember(pid)) || isPartyOwner(pid))
+          && ((resource.data.ownerId == me() && isMember(pid)) || isPartyOwner(pid) || isPartyAdmin(pid))
           && request.resource.data.ownerId == resource.data.ownerId
           && validDishData(request.resource.data);
         // Без проверки членства: уходящий участник убирает свои блюда в том же batch.
-        allow delete: if signedIn() && (resource.data.ownerId == me() || isPartyOwner(pid));
+        allow delete: if signedIn() && (resource.data.ownerId == me() || isPartyOwner(pid) || isPartyAdmin(pid));
       }
 
       match /claims/{claimUid} {
@@ -169,7 +195,11 @@ service cloud.firestore {
           && claimUid == me()
           && request.resource.data.keys().hasOnly(['items'])
           && validList(request.resource.data.items, 400);
-        allow delete: if signedIn() && (claimUid == me() || isPartyOwner(pid));
+        allow delete: if signedIn() && (
+          claimUid == me()
+          || isPartyOwner(pid)
+          || (isPartyAdmin(pid) && memberRole(pid, claimUid) == 'guest')
+        );
       }
 
       // Публичная сводка для билета приглашения (единственный документ summary); список закрыт.

@@ -1,5 +1,5 @@
 // Вкладка «Меню»: блюда по авторам, ингредиенты-наклейки (красная — аллергия, жёлтая — не ест).
-import { h, openSheet, confirmDialog, chipInput, toast } from "../ui.js";
+import { h, add, openSheet, confirmDialog, chipInput, toast } from "../ui.js";
 import { icon } from "../icons.js";
 import { flagIngredient } from "../logic.js";
 import { saveDish, deleteDish } from "../store.js";
@@ -86,7 +86,7 @@ async function onDelete(ctx, dish) {
 }
 
 function dishCard(ctx, dish) {
-  const canEdit = ctx.isOwner || dish.ownerId === ctx.me.uid;
+  const canEdit = ctx.isStaff || dish.ownerId === ctx.me.uid;
   return h("article", { class: "dish" },
     h("div", { class: "head" },
       h("h3", {}, dish.name),
@@ -122,7 +122,8 @@ export function renderMenu(root, ctx) {
     ),
   );
 
-  root.append(
+  add(
+    root,
     h("button", { class: "btn primary block", type: "button", onclick: () => openDishForm(ctx, null) }, icon("plus"), "Добавить блюдо"),
     ...(sections.length
       ? sections

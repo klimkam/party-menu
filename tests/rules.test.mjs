@@ -36,6 +36,8 @@ beforeEach(async () => {
     await setDoc(doc(db, `parties/${P}`), { name: "Новый год", ownerId: "O" });
     await setDoc(doc(db, `parties/${P}/members/O`), member("O", "Оля", "owner"));
     await setDoc(doc(db, `parties/${P}/members/G`), member("G", "Гена", "guest"));
+    await setDoc(doc(db, `parties/${P}/members/A`), member("A", "Алла", "admin"));
+    await setDoc(doc(db, `parties/${P}/members/B`), member("B", "Боря", "admin"));
     await setDoc(doc(db, `parties/${P}/dishes/d1`), { name: "Плов", ownerId: "G", ingredients: ["лук"] });
     await setDoc(doc(db, `parties/${P}/dishes/d2`), { name: "Салат", ownerId: "O", ingredients: ["огурец"] });
     await setDoc(doc(db, "users/G"), { nickname: "Гена", allergies: [], avoids: [] });
@@ -203,3 +205,92 @@ test("править и удалять пати может только влад
   await assertSucceeds(updateDoc(doc(as("O"), `parties/${P}`), { name: "Новое имя" }));
   await assertFails(deleteDoc(doc(as("G"), `parties/${P}`)));
 });
+
+// ---------- администратор ----------
+
+test("назначить администратора: только владелец, только поле role, только guest ⇄ admin", async () => {
+  const g = doc(as("O"), `parties/${P}/members/G`);
+  await assertSucceeds(updateDoc(g, { role: "admin" }));
+  await assertSucceeds(updateDoc(g, { role: "guest" }));
+  await assertFails(updateDoc(g, { role: "owner" }));
+  await assertFails(updateDoc(g, { nickname: "Гоша" }));
+  await assertFails(updateDoc(doc(as("O"), `parties/${P}/members/O`), { role: "admin" }));
+  await assertSucceeds(updateDoc(doc(as("O"), `parties/${P}/members/A`), { role: "guest" }));
+  // не владелец: ни гость, ни администратор, ни сам себе
+  await assertFails(updateDoc(doc(as("A"), `parties/${P}/members/G`), { role: "admin" }));
+  await assertFails(updateDoc(doc(as("G"), `parties/${P}/members/G`), { role: "admin" }));
+  await assertFails(updateDoc(doc(as("A"), `parties/${P}/members/A`), { role: "owner" }));
+  await assertFails(updateDoc(doc(as("A"), `parties/${P}/members/B`), { role: "guest" }));
+  // свой профиль администратор правит, роль остаётся
+  await assertSucceeds(updateDoc(doc(as("A"), `parties/${P}/members/A`), { nickname: "Аллочка" }));
+});
+
+test("администратором нельзя стать при вступлении по ссылке", async () => {
+  await assertFails(setDoc(doc(as("X"), `parties/${P}/members/X`), member("X", "Ксюша", "admin")));
+});
+
+test("администратор правит и удаляет чужие блюда (в том числе организатора), но не меняет автора", async () => {
+  await assertSucceeds(updateDoc(doc(as("A"), `parties/${P}/dishes/d1`), { name: "Плов с курицей" }));
+  await assertSucceeds(updateDoc(doc(as("A"), `parties/${P}/dishes/d2`), { ingredients: ["огурец", "укроп"] }));
+  await assertFails(updateDoc(doc(as("A"), `parties/${P}/dishes/d1`), { ownerId: "A" }));
+  await assertSucceeds(deleteDoc(doc(as("A"), `parties/${P}/dishes/d2`)));
+  await assertFails(updateDoc(doc(as("G"), `parties/${P}/dishes/d2`), { name: "Взлом" }));
+});
+
+test("администратор выгоняет обычного гостя целиком (блюда, отметки, «мои пати», запись) одним batch", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), `parties/${P}/claims/G`), { items: ["лук"] });
+  });
+  const db = as("A");
+  const b = writeBatch(db);
+  b.delete(doc(db, `parties/${P}/dishes/d1`));
+  b.delete(doc(db, `parties/${P}/claims/G`));
+  b.delete(doc(db, `users/G/parties/${P}`));
+  b.delete(doc(db, `parties/${P}/members/G`));
+  await assertSucceeds(b.commit());
+});
+
+test("администратор не выгоняет организатора и других администраторов, и не чистит у них «мои пати» и отметки", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, `users/B/parties/${P}`), { name: "Новый год", role: "admin" });
+    await setDoc(doc(db, `parties/${P}/claims/B`), { items: ["лук"] });
+    await setDoc(doc(db, `parties/${P}/claims/O`), { items: ["лук"] });
+  });
+  await assertFails(deleteDoc(doc(as("A"), `parties/${P}/members/O`)));
+  await assertFails(deleteDoc(doc(as("A"), `parties/${P}/members/B`)));
+  await assertFails(deleteDoc(doc(as("A"), `users/B/parties/${P}`)));
+  await assertFails(deleteDoc(doc(as("A"), `parties/${P}/claims/B`)));
+  await assertFails(deleteDoc(doc(as("A"), `parties/${P}/claims/O`)));
+  // обычный гость и посторонний не выгоняют никого
+  await assertFails(deleteDoc(doc(as("G"), `parties/${P}/members/B`)));
+  await assertFails(deleteDoc(doc(as("X"), `parties/${P}/members/G`)));
+});
+
+test("администратор не банит, не видит и не снимает баны, не удаляет пати и сводку, не меняет пати", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, `parties/${P}/bans/Z`), { uid: "Z", nickname: "Зина" });
+    await setDoc(doc(db, `parties/${P}/card/summary`), { name: "Новый год", owner: "Оля", people: 3, dishes: 2, dishNames: [], allergies: [], avoids: [] });
+  });
+  await assertFails(setDoc(doc(as("A"), `parties/${P}/bans/G`), { uid: "G", nickname: "Гена" }));
+  await assertFails(getDoc(doc(as("A"), `parties/${P}/bans/Z`)));
+  await assertFails(deleteDoc(doc(as("A"), `parties/${P}/bans/Z`)));
+  await assertFails(deleteDoc(doc(as("A"), `parties/${P}/card/summary`)));
+  await assertFails(deleteDoc(doc(as("A"), `parties/${P}`)));
+  await assertFails(updateDoc(doc(as("A"), `parties/${P}`), { name: "Взлом" }));
+});
+
+test("администратор может выйти сам; в «мои пати» можно записать роль admin", async () => {
+  await assertSucceeds(setDoc(doc(as("A"), `users/A/parties/${P}`), { name: "Новый год", role: "admin" }));
+  await assertSucceeds(deleteDoc(doc(as("A"), `parties/${P}/members/A`)));
+});
+
+test("после выхода администратор больше не правит блюда", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await deleteDoc(doc(ctx.firestore(), `parties/${P}/members/A`));
+  });
+  await assertFails(updateDoc(doc(as("A"), `parties/${P}/dishes/d1`), { name: "Взлом" }));
+  await assertFails(deleteDoc(doc(as("A"), `parties/${P}/dishes/d1`)));
+});
+

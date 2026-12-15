@@ -1,5 +1,5 @@
 // Вкладка «Продукты»: ингредиенты всех блюд одним списком, «кто принесёт», печать и сохранение.
-import { h, openSheet, toast } from "../ui.js";
+import { h, add, openSheet, toast } from "../ui.js";
 import { icon } from "../icons.js";
 import { mergeIngredients, shoppingListText, plural } from "../logic.js";
 import { setClaim } from "../store.js";
@@ -70,13 +70,14 @@ export function renderShop(root, ctx) {
   const dishes = [...ctx.dishes].sort((a, b) => a.createdAt - b.createdAt || a.name.localeCompare(b.name, "ru"));
   const merged = mergeIngredients(dishes);
 
-  root.append(
+  add(
+    root,
     h("h1", { class: "print-only" }, `Продукты — ${ctx.party.name}`),
     h("section", { class: "stack no-print" },
       h("h2", {}, "Что купить"),
       h("p", { class: "muted small" }, "Отметьте, что принесёте вы: остальные увидят ваше имя. Нажмите на продукт, чтобы увидеть, в каких он блюдах."),
     ),
-    ctx.isOwner && merged.length
+    ctx.isStaff && merged.length
       ? h("div", { class: "shop-actions no-print" },
           h("button", { class: "btn", type: "button", onclick: () => window.print() }, icon("print"), "Печать"),
           h("button", { class: "btn", type: "button", onclick: () => saveFile(ctx, merged) }, icon("download"), "Сохранить"),

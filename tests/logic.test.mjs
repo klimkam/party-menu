@@ -10,6 +10,9 @@ import {
   plural,
   partySummary,
   sameSummary,
+  isStaff,
+  canKick,
+  sortMembers,
 } from "../js/logic.js";
 
 test("normalize: регистр, ё→е и пробелы", () => {
@@ -158,4 +161,27 @@ test("sameSummary: равенство по содержимому", () => {
   assert.equal(sameSummary(a, { ...a, people: 3 }), false);
   assert.equal(sameSummary(a, { ...a, allergies: ["орехи"] }), false);
   assert.equal(sameSummary(a, null), false);
+});
+
+test("isStaff: организатор и администратор — да, гость и неизвестная роль — нет", () => {
+  assert.equal(isStaff("owner"), true);
+  assert.equal(isStaff("admin"), true);
+  assert.equal(isStaff("guest"), false);
+  assert.equal(isStaff(undefined), false);
+});
+
+test("canKick: организатор выгоняет любого кроме себя, администратор — только обычных гостей", () => {
+  assert.equal(canKick("owner", "guest"), true);
+  assert.equal(canKick("owner", "admin"), true);
+  assert.equal(canKick("owner", "owner"), false);
+  assert.equal(canKick("admin", "guest"), true);
+  assert.equal(canKick("admin", "admin"), false);
+  assert.equal(canKick("admin", "owner"), false);
+  assert.equal(canKick("guest", "guest"), false);
+});
+
+test("sortMembers: организатор, потом администраторы, потом гости; внутри роли по нику", () => {
+  const m = (nickname, role) => ({ uid: nickname, nickname, role });
+  const sorted = sortMembers([m("Яна", "guest"), m("Боря", "guest"), m("Вера", "admin"), m("Аня", "owner"), m("Гена", "admin")]);
+  assert.deepEqual(sorted.map((x) => x.nickname), ["Аня", "Вера", "Гена", "Боря", "Яна"]);
 });

@@ -18,6 +18,11 @@ export function h(tag, attrs, ...children) {
   return el;
 }
 
+/** Добавляет детей в готовый элемент так же, как h(): пустые значения (null, false) пропускаются, а не превращаются в текст «null». */
+export function add(el, ...children) {
+  append(el, children);
+}
+
 function append(el, children) {
   for (const c of children.flat(Infinity)) {
     if (c === null || c === undefined || c === false) continue;

@@ -4,7 +4,7 @@ import { icon } from "../icons.js";
 import { session } from "../session.js";
 import { navigate, back } from "../router.js";
 import { watchParty, leaveParty, deleteParty, forgetParty, keepSummary } from "../store.js";
-import { partySummary } from "../logic.js";
+import { partySummary, isStaff, sortMembers } from "../logic.js";
 import { openInvite } from "./invite.js";
 import { renderMenu } from "./menu.js";
 import { renderGuests } from "./guests.js";
@@ -125,8 +125,19 @@ export function partyView(root, { id, tab }) {
     }
     const { party, members, dishes, claims, bans } = s.state;
     const isOwner = party.ownerId === uid;
-    const sorted = [...members].sort((a, b) => (a.role === b.role ? a.nickname.localeCompare(b.nickname, "ru") : a.role === "owner" ? -1 : 1));
-    const ctx = { pid: id, me: { uid, nickname: session.profile.nickname }, isOwner, party, members: sorted, dishes, claims, bans };
+    // Роль берём из записи участника; организатор определяется по самой пати (а не по записи).
+    const role = isOwner ? "owner" : (members.find((m) => m.uid === uid) || {}).role || "guest";
+    const ctx = {
+      pid: id,
+      me: { uid, nickname: session.profile.nickname, role },
+      isOwner, // только организатор: удалить пати, банить, назначать администраторов
+      isStaff: isStaff(role), // организатор или администратор: править блюда всех, выгонять гостей, печатать список
+      party,
+      members: sortMembers(members),
+      dishes,
+      claims,
+      bans,
+    };
 
     const content = h("div", { class: "tab-content stack", "data-tab": current.key });
     current.render(content, ctx);

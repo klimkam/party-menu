@@ -26,9 +26,17 @@ export function navigate(hash, { replace = false } = {}) {
   else location.hash = hash;
 }
 
+let navCount = 0;
+
+/** Назад по истории, если мы уже ходили по приложению, иначе на fallback. */
+export function back(fallback = "#/") {
+  if (navCount > 0) history.back();
+  else navigate(fallback, { replace: true });
+}
+
 export function start(rootEl) {
   root = rootEl;
-  window.addEventListener("hashchange", render);
+  window.addEventListener("hashchange", () => (navCount++, render()));
   return render();
 }
 

@@ -90,4 +90,19 @@ export async function signIn(page) {
   await page.getByRole("button", { name: "Войти через Google" }).click();
 }
 
+/** Войти и пройти первичное заполнение профиля. */
+export async function register(page, nickname, { allergies = [], avoids = [] } = {}) {
+  await signIn(page);
+  await page.getByRole("heading", { name: "Как вас зовут?" }).waitFor({ timeout: 8000 });
+  await page.getByLabel("Ник").fill(nickname);
+  for (const [label, list] of [["Аллергии", allergies], ["Не ем", avoids]]) {
+    for (const t of list) {
+      await page.getByLabel(label).fill(t);
+      await page.getByLabel(label).press("Enter");
+    }
+  }
+  await page.getByRole("button", { name: "Сохранить и продолжить" }).click();
+  await page.getByRole("heading", { name: "Мои пати" }).waitFor({ timeout: 8000 });
+}
+
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

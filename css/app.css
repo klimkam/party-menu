@@ -240,3 +240,20 @@ a { color: var(--blue); }
 .chip.avoid .mark { background: var(--ink); color: var(--avoid); }
 .login .demo .bottom { flex-wrap: wrap; justify-content: flex-start; gap: 8px; padding-top: 18px; }
 .btn svg { width: 20px; height: 20px; flex: none; }
+
+/* ---------- ввод чипами ---------- */
+.chip-input {
+  display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-height: 48px; padding: 7px 8px;
+  border: var(--line); border-radius: 12px; background: var(--surface);
+}
+.chip-input:focus-within { outline: 3px solid var(--blue); outline-offset: 2px; }
+.chip-item {
+  display: inline-flex; align-items: center; gap: 2px; padding: 2px 3px 2px 11px; border: var(--line); border-radius: 999px;
+  background: var(--paper-2); font-weight: 700; font-size: 14px; overflow-wrap: anywhere;
+}
+.chip-x { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; background: transparent; }
+.chip-x svg { width: 14px; height: 14px; }
+.chip-input-field { flex: 1 1 100px; min-width: 100px; min-height: 32px; padding: 4px; border: 0; outline: 0; background: transparent; }
+
+.profile-link { max-width: 190px; }
+.profile-link .nick { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

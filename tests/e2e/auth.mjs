@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { signIn } from "./helpers.mjs";
+import { signIn, register } from "./helpers.mjs";
 
 const T = { timeout: 8000 };
 
@@ -15,10 +15,10 @@ export const scenarios = {
     const page = await w.user("anya", "Аня");
     await w.open(page);
     await page.getByRole("button", { name: "Войти через Google" }).waitFor(T);
-    await signIn(page);
-    await page.getByRole("heading", { name: "Мои пати" }).waitFor(T);
+    await register(page, "Аня");
     await page.getByText("Пока нет ни одной пати").waitFor(T);
-    await page.getByRole("button", { name: "Выйти" }).click();
+    await page.getByRole("link", { name: /Аня/ }).click();
+    await page.getByRole("button", { name: "Выйти из аккаунта" }).click();
     await page.getByRole("button", { name: "Войти через Google" }).waitFor(T);
   },
 
@@ -35,7 +35,7 @@ export const scenarios = {
   async "неизвестный адрес ведёт на главную"(w) {
     const page = await w.user("anya", "Аня");
     await w.open(page, "#/nonsense/path");
-    await signIn(page);
+    await register(page, "Аня");
     await page.getByRole("heading", { name: "Мои пати" }).waitFor(T);
   },
 };

@@ -2,26 +2,45 @@ import { configured, auth } from "./firebase.js";
 import { onAuthStateChanged } from "./vendor/firebase.js";
 import { session } from "./session.js";
 import { route, setGuard, start, rerender } from "./router.js";
-import { loginView, setupView, loadingView } from "./views/login.js";
+import { loginView, setupView, loadingView, loadErrorView } from "./views/login.js";
 import { partiesView } from "./views/parties.js";
+import { profileView } from "./views/profile.js";
+import { loadProfile } from "./store.js";
 
 const root = document.getElementById("app");
 
 route("/", partiesView);
+route("/profile", profileView);
 
 setGuard(() => {
   if (!configured) return setupView;
   if (!session.ready) return loadingView;
   if (!session.user) return loginView;
+  if (session.loadError) return loadErrorView;
+  if (!session.profile) return profileView; // первичное заполнение; адрес остаётся прежним
   return null;
 });
 
+async function onUser(user) {
+  session.user = user;
+  session.profile = null;
+  session.loadError = false;
+  if (user) {
+    try {
+      session.profile = await loadProfile(user.uid);
+    } catch (e) {
+      console.warn(e);
+      session.loadError = true;
+    }
+  }
+  session.ready = true;
+  rerender();
+}
+
 if (configured) {
   onAuthStateChanged(auth, (user) => {
-    const changed = (user && user.uid) !== (session.user && session.user.uid);
-    session.user = user;
-    session.ready = true;
-    if (changed || !started) rerender();
+    if (session.ready && (user && user.uid) === (session.user && session.user.uid)) return;
+    onUser(user);
   });
 }
 

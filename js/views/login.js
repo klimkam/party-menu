@@ -71,3 +71,15 @@ export function setupView(root) {
 export function loadingView(root) {
   root.replaceChildren(h("main", { class: "screen login", "aria-busy": "true" }, h("p", { class: "muted" }, "Загрузка…")));
 }
+
+export function loadErrorView(root) {
+  root.replaceChildren(
+    h("main", { class: "screen login" },
+      h("div", { class: "stack" },
+        h("h1", {}, "Не удалось загрузить данные"),
+        h("p", {}, "Проверьте интернет и попробуйте ещё раз."),
+        h("button", { class: "btn primary", type: "button", onclick: () => location.reload() }, "Повторить"),
+      ),
+    ),
+  );
+}

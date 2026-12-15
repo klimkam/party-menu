@@ -8,6 +8,8 @@ import {
   mergeIngredients,
   shoppingListText,
   plural,
+  partySummary,
+  sameSummary,
 } from "../js/logic.js";
 
 test("normalize: регистр, ё→е и пробелы", () => {
@@ -113,4 +115,47 @@ test("plural: русские формы числительных", () => {
   assert.deepEqual([0, 1, 2, 4, 5, 11, 12, 14, 21, 22, 25, 101, 111].map(pick), [
     "блюд", "блюдо", "блюда", "блюда", "блюд", "блюд", "блюд", "блюд", "блюдо", "блюда", "блюд", "блюдо", "блюд",
   ]);
+});
+
+const owner = { uid: "u-owner", role: "owner", nickname: "Оля", allergies: ["орехи"], avoids: ["свинина"] };
+const guest = { uid: "u-boria", role: "guest", nickname: "Боря", allergies: ["Арахис", "молоко"], avoids: ["кинза"] };
+
+test("partySummary: название, организатор, числа и названия блюд", () => {
+  const dishes = [
+    { id: "2", name: "Салат", ownerId: "u-boria", ingredients: ["огурец"], createdAt: 20 },
+    { id: "1", name: "Плов", ownerId: "u-owner", ingredients: ["рис"], createdAt: 10 },
+  ];
+  const sum = partySummary("Новый год", [guest, owner], dishes);
+  assert.equal(sum.name, "Новый год");
+  assert.equal(sum.owner, "Оля");
+  assert.equal(sum.people, 2);
+  assert.equal(sum.dishes, 2);
+  assert.deepEqual(sum.dishNames, ["Плов", "Салат"], "блюда — по времени добавления");
+});
+
+test("partySummary: аллергии и «не ем» без имён людей и без uid", () => {
+  const sum = partySummary("Новый год", [owner, guest], []);
+  assert.deepEqual(sum.allergies, ["Арахис", "молоко", "орехи"]);
+  assert.deepEqual(sum.avoids, ["кинза", "свинина"]);
+  const text = JSON.stringify(sum);
+  assert.ok(!text.includes("Боря"), "ник гостя не должен попасть в сводку");
+  assert.ok(!text.includes("u-boria") && !text.includes("u-owner"), "uid не должны попасть в сводку");
+});
+
+test("partySummary: повторы по нормализации схлопываются, списки не длиннее 12", () => {
+  const dup = { ...guest, allergies: ["арахис ", "АРАХИС"] };
+  assert.deepEqual(partySummary("x", [owner, dup], []).allergies, ["арахис", "орехи"]);
+  const many = { ...guest, allergies: Array.from({ length: 30 }, (_, i) => `аллерген${String(i).padStart(2, "0")}`) };
+  const sum = partySummary("x", [many], Array.from({ length: 30 }, (_, i) => ({ id: String(i), name: `Блюдо ${i}`, ownerId: "u", ingredients: [], createdAt: i })));
+  assert.equal(sum.allergies.length, 12);
+  assert.equal(sum.dishNames.length, 12);
+  assert.equal(sum.dishes, 30, "число блюд — настоящее, обрезаются только названия");
+});
+
+test("sameSummary: равенство по содержимому", () => {
+  const a = partySummary("Новый год", [owner, guest], []);
+  assert.equal(sameSummary(a, partySummary("Новый год", [guest, owner], [])), true, "порядок участников не важен");
+  assert.equal(sameSummary(a, { ...a, people: 3 }), false);
+  assert.equal(sameSummary(a, { ...a, allergies: ["орехи"] }), false);
+  assert.equal(sameSummary(a, null), false);
 });

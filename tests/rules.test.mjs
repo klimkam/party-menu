@@ -51,6 +51,28 @@ test("аноним ничего не читает", async () => {
   await assertFails(getDoc(doc(anon(), "users/G")));
 });
 
+test("сводка для билета: читает любой (даже без входа), список закрыт, пишут участники, удаляет организатор", async () => {
+  const path = `parties/${P}/card/summary`;
+  const sum = { name: "Новый год", owner: "Оля", people: 2, dishes: 1, dishNames: ["Плов"], allergies: ["арахис"], avoids: [] };
+  await assertSucceeds(setDoc(doc(as("G"), path), sum));
+  await assertSucceeds(getDoc(doc(anon(), path)));
+  await assertSucceeds(getDoc(doc(as("X"), path)));
+  await assertFails(getDocs(collection(anon(), `parties/${P}/card`)));
+  // аноним по-прежнему не видит ни пати, ни участников, ни блюда
+  await assertFails(getDoc(doc(anon(), `parties/${P}`)));
+  await assertFails(getDoc(doc(anon(), `parties/${P}/members/G`)));
+  await assertFails(getDocs(collection(anon(), `parties/${P}/dishes`)));
+  // писать может только участник и только по форме
+  await assertFails(setDoc(doc(as("X"), path), sum));
+  await assertFails(setDoc(doc(anon(), path), sum));
+  await assertFails(setDoc(doc(as("G"), path), { ...sum, extra: 1 }));
+  await assertFails(setDoc(doc(as("G"), path), { ...sum, people: "2" }));
+  await assertFails(setDoc(doc(as("G"), path), { ...sum, allergies: Array(13).fill("а") }));
+  await assertFails(setDoc(doc(as("G"), `parties/${P}/card/other`), sum));
+  await assertFails(deleteDoc(doc(as("G"), path)));
+  await assertSucceeds(deleteDoc(doc(as("O"), path)));
+});
+
 test("профиль читает и пишет только хозяин", async () => {
   await assertSucceeds(getDoc(doc(as("G"), "users/G")));
   await assertFails(getDoc(doc(as("X"), "users/G")));

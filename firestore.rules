@@ -5,6 +5,9 @@ rules_version = '2';
 //    (чтобы показать название на экране «Присоединиться»), но перечислить пати нельзя.
 //  - содержимое пати (участники, блюда, отметки) видят только участники.
 //  - организатор (parties/{pid}.ownerId) правит и удаляет любые блюда, кикает и банит.
+//  - parties/{pid}/card/summary — публичная сводка для билета приглашения (название, организатор, числа,
+//    названия блюд, набор аллергий без имён). Её читает любой, кто знает id пати, и даже без входа; пишут участники.
+//    Сами данные участников и блюд по-прежнему видят только участники.
 service cloud.firestore {
   match /databases/{database}/documents {
 
@@ -69,6 +72,17 @@ service cloud.firestore {
         && validName(d.name, 80)
         && d.ownerId is string
         && validList(d.ingredients, 60);
+    }
+
+    function validSummaryData(d) {
+      return d.keys().hasOnly(['name', 'owner', 'people', 'dishes', 'dishNames', 'allergies', 'avoids'])
+        && d.keys().hasAll(['name', 'owner', 'people', 'dishes', 'dishNames', 'allergies', 'avoids'])
+        && validName(d.name, 80)
+        && d.owner is string && d.owner.size() <= 30
+        && d.people is int && d.dishes is int
+        && validList(d.dishNames, 12)
+        && validList(d.allergies, 12)
+        && validList(d.avoids, 12);
     }
 
     // ---------- профиль пользователя ----------
@@ -156,6 +170,14 @@ service cloud.firestore {
           && request.resource.data.keys().hasOnly(['items'])
           && validList(request.resource.data.items, 400);
         allow delete: if signedIn() && (claimUid == me() || isPartyOwner(pid));
+      }
+
+      // Публичная сводка для билета приглашения (единственный документ summary); список закрыт.
+      match /card/{docId} {
+        allow get: if docId == 'summary';
+        allow list: if false;
+        allow create, update: if docId == 'summary' && isMember(pid) && validSummaryData(request.resource.data);
+        allow delete: if docId == 'summary' && signedIn() && isPartyOwner(pid);
       }
 
       match /bans/{banUid} {

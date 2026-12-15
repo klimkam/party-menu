@@ -1,5 +1,6 @@
 // Все операции с Firestore. Экраны Firebase напрямую не трогают.
 import { db } from "./firebase.js";
+import { partySummary, sameSummary } from "./logic.js";
 import {
   doc,
   collection,
@@ -38,6 +39,8 @@ export async function saveProfile(uid, profile) {
   await setDoc(doc(db, `users/${uid}`), data);
   const mine = await getDocs(collection(db, `users/${uid}/parties`));
   await Promise.allSettled(mine.docs.map((d) => updateDoc(doc(db, `parties/${d.id}/members/${uid}`), data)));
+  // Аллергии видны на билете приглашения, поэтому сводки пати обновляем сразу, а не когда кто-то откроет пати.
+  await Promise.allSettled(mine.docs.map((d) => refreshSummary(d.id)));
   return data;
 }
 
@@ -106,6 +109,7 @@ export async function joinParty(user, profile, pid) {
 
 /** Гость выходит: вместе с ним уходят его блюда и отметки «принесу». */
 export async function leaveParty(uid, pid) {
+  await refreshSummary(pid, { without: uid }).catch((e) => console.warn(e));
   const mine = await getDocs(query(collection(db, `parties/${pid}/dishes`), where("ownerId", "==", uid)));
   const batch = writeBatch(db);
   mine.docs.forEach((d) => batch.delete(doc(db, `parties/${pid}/dishes/${d.id}`)));
@@ -126,6 +130,8 @@ export async function deleteParty(pid, myUid) {
   claims.docs.forEach((d) => ops.push((b) => b.delete(d.ref)));
   bans.docs.forEach((d) => ops.push((b) => b.delete(d.ref)));
   for (const m of members.docs) if (m.id !== myUid) ops.push((b) => b.delete(m.ref));
+  // Публичную сводку убираем отдельно и «мягко»: пока правила не обновлены, её удаление не должно ломать удаление пати.
+  await deleteDoc(summaryRef(pid)).catch((e) => console.warn(e));
   await commitChunked(ops);
   const last = writeBatch(db);
   last.delete(doc(db, `parties/${pid}/members/${myUid}`));
@@ -212,6 +218,86 @@ function normalizeMember(m) {
 
 function normalizeDish(d) {
   return { id: d.id, name: String(d.name ?? ""), ownerId: d.ownerId, ingredients: asList(d.ingredients), createdAt: d.createdAt || 0 };
+}
+
+// ---------- публичная сводка для билета приглашения ----------
+// parties/{pid}/card/summary читают все, у кого есть ссылка (в том числе не вошедшие). Здесь только то, что
+// показывает билет (см. partySummary в logic.js); сами данные участников по-прежнему закрыты правилами.
+
+const summaryRef = (pid) => doc(db, `parties/${pid}/card/summary`);
+
+function normalizeSummary(d) {
+  return {
+    name: String(d.name ?? ""),
+    owner: String(d.owner ?? ""),
+    people: Number(d.people) || 0,
+    dishes: Number(d.dishes) || 0,
+    dishNames: asList(d.dishNames),
+    allergies: asList(d.allergies),
+    avoids: asList(d.avoids),
+  };
+}
+
+/** Сводка для билета или null (нет пати, нет сводки, нет доступа). Работает без входа. */
+export async function getPartySummary(pid) {
+  const snap = await getDoc(summaryRef(pid));
+  return snap.exists() ? normalizeSummary(snap.data()) : null;
+}
+
+/**
+ * Держит сводку пати свежей, пока открыт экран пати: push(сводка) вызывают при каждом изменении данных,
+ * в базу пишется только когда сводка отличается от сохранённой (так несколько участников не зацикливаются).
+ */
+export function keepSummary(pid) {
+  let saved; // undefined — ещё не знаем, null — сводки нет
+  let wanted = null;
+  let timer = 0;
+  let stopped = false;
+  const flush = () => {
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      if (stopped || saved === undefined || !wanted || sameSummary(saved, wanted)) return;
+      try {
+        await setDoc(summaryRef(pid), wanted);
+      } catch (e) {
+        console.warn(e); // например, нас только что убрали из пати
+      }
+    }, 600);
+  };
+  const unsub = onSnapshot(
+    summaryRef(pid),
+    (snap) => {
+      saved = snap.exists() ? normalizeSummary(snap.data()) : null;
+      flush();
+    },
+    (e) => console.warn(e),
+  );
+  return {
+    push(summary) {
+      wanted = summary;
+      flush();
+    },
+    stop() {
+      stopped = true;
+      clearTimeout(timer);
+      unsub();
+    },
+  };
+}
+
+/** Разово пересчитывает сводку пати из данных (для случаев, когда экран пати не открыт). without — не учитывать участника. */
+export async function refreshSummary(pid, { without } = {}) {
+  const [party, members, dishes, saved] = await Promise.all([
+    getDoc(doc(db, `parties/${pid}`)),
+    getDocs(collection(db, `parties/${pid}/members`)),
+    getDocs(collection(db, `parties/${pid}/dishes`)),
+    getDoc(summaryRef(pid)),
+  ]);
+  if (!party.exists()) return;
+  const people = members.docs.filter((d) => d.id !== without).map((d) => normalizeMember({ id: d.id, ...d.data() }));
+  const food = dishes.docs.filter((d) => d.data().ownerId !== without).map((d) => normalizeDish({ id: d.id, ...d.data() }));
+  const wanted = partySummary(party.data().name, people, food);
+  if (!saved.exists() || !sameSummary(normalizeSummary(saved.data()), wanted)) await setDoc(summaryRef(pid), wanted);
 }
 
 // ---------- блюда ----------

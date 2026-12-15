@@ -1,5 +1,8 @@
 import { h } from "../ui.js";
 import { signInWithGoogle } from "../firebase.js";
+import { currentPath } from "../router.js";
+import { getPartySummary } from "../store.js";
+import { plural } from "../logic.js";
 
 const ERRORS = {
   "auth/popup-closed-by-user": "Окно входа закрыто. Нажмите кнопку и войдите ещё раз.",
@@ -25,7 +28,46 @@ function demo() {
   );
 }
 
+// Билет приглашения: настоящая сводка пати, которую видно ещё до входа (названия, числа, набор аллергий без имён).
+function inviteTicket(sum) {
+  const people = `${sum.people} ${plural(sum.people, ["участник", "участника", "участников"])}`;
+  const dishes = `${sum.dishes} ${plural(sum.dishes, ["блюдо", "блюда", "блюд"])}`;
+  const who = sum.owner ? `Организатор ${sum.owner}, ${people}, ${dishes}` : `${people}, ${dishes}`;
+  const chips = [
+    ...sum.allergies.map((t) => h("span", { class: "chip allergy" }, h("i", { class: "mark" }, "!"), t)),
+    ...sum.avoids.map((t) => h("span", { class: "chip avoid" }, h("i", { class: "mark" }, "?"), t)),
+  ];
+  return h("div", { class: "demo", role: "group", "aria-label": "Приглашение на пати" },
+    h("div", { class: "ticket" },
+      h("div", { class: "top" },
+        h("span", { class: "muted small" }, "Вас приглашают на пати"),
+        h("h2", {}, sum.name),
+        h("span", { class: "muted small" }, who),
+        h("span", { class: "muted small" }, sum.dishNames.length ? sum.dishNames.join(" · ") : "Блюд пока нет"),
+      ),
+      h("div", { class: "bottom" },
+        h("span", { class: "notch l" }),
+        h("span", { class: "notch r" }),
+        ...(chips.length ? chips : [h("span", { class: "muted small" }, "Аллергий и «не ем» пока нет")]),
+      ),
+    ),
+  );
+}
+
 export function loginView(root) {
+  // Пришли по ссылке-приглашению: вместо примера показываем билет этой пати (пока грузится — пусто, без «мигания» примера).
+  const invite = /^\/join\/([^/]+)$/.exec(currentPath());
+  const slot = h("div", { class: "demo-slot" });
+  if (invite) {
+    getPartySummary(invite[1])
+      .catch((e) => (console.warn(e), null))
+      .then((sum) => {
+        if (slot.isConnected) slot.replaceChildren(sum ? inviteTicket(sum) : demo());
+      });
+  } else {
+    slot.append(demo());
+  }
+
   const error = h("p", { class: "error", role: "alert" });
   const button = h("button", { class: "btn primary block", type: "button" }, "Войти через Google");
   button.addEventListener("click", async () => {
@@ -46,7 +88,7 @@ export function loginView(root) {
         h("h1", { class: "brand" }, "Меню для ивентов"),
         h("p", { class: "lead" }, "Все блюда в одном месте: кто что готовит, у кого аллергия и что купить."),
       ),
-      demo(),
+      slot,
       h("div", { class: "stack" },
         error,
         button,

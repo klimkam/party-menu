@@ -3,7 +3,8 @@ import { h, toast, confirmDialog } from "../ui.js";
 import { icon } from "../icons.js";
 import { session } from "../session.js";
 import { navigate, back } from "../router.js";
-import { watchParty, leaveParty, deleteParty, forgetParty } from "../store.js";
+import { watchParty, leaveParty, deleteParty, forgetParty, keepSummary } from "../store.js";
+import { partySummary } from "../logic.js";
 import { openInvite } from "./invite.js";
 import { renderMenu } from "./menu.js";
 import { renderGuests } from "./guests.js";
@@ -32,12 +33,16 @@ function acquire(pid, uid) {
     listeners: new Set(),
     timer: 0,
   };
+  const card = keepSummary(pid);
   const update = (key, value) => {
     s.state[key] = value;
     s.loaded.add(key);
+    if (["party", "members", "dishes"].every((k) => s.loaded.has(k))) {
+      card.push(partySummary(s.state.party.name, s.state.members, s.state.dishes));
+    }
     s.listeners.forEach((fn) => fn());
   };
-  s.stop = watchParty(pid, uid, {
+  const stopWatch = watchParty(pid, uid, {
     onParty: (v) => update("party", v),
     onMembers: (v) => update("members", v),
     onDishes: (v) => update("dishes", v),
@@ -48,6 +53,10 @@ function acquire(pid, uid) {
       s.listeners.forEach((fn) => fn());
     },
   });
+  s.stop = () => {
+    stopWatch();
+    card.stop();
+  };
   active.set(pid, s);
   return s;
 }

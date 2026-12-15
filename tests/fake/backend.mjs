@@ -25,6 +25,7 @@ export class FakeBackend {
 
   // ----- чтение -----
   canRead(uid, path) {
+    if (/^parties\/[^/]+\/card\/summary$/.test(path)) return true; // публичная сводка для билета: как в firestore.rules, читает любой
     if (!uid) return false;
     const m = CONTENT.exec(path);
     if (m) {

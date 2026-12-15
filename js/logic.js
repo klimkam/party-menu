@@ -105,3 +105,51 @@ export function plural(n, forms) {
   if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return forms[1];
   return forms[2];
 }
+
+const SUMMARY_LIST_MAX = 12;
+
+function uniqueSorted(terms) {
+  const seen = new Map();
+  for (const t of terms) {
+    const text = String(t).trim();
+    const key = normalize(text);
+    if (key && !seen.has(key)) seen.set(key, text);
+  }
+  return [...seen.entries()].sort((a, b) => a[0].localeCompare(b[0], "ru")).map(([, text]) => text);
+}
+
+/**
+ * Публичная сводка пати для билета на экране приглашения (её читают и не вошедшие).
+ * Только то, что решено показывать: название, ник организатора, числа, названия блюд и
+ * набор аллергий / «не ем» без указания, чьи они. Ников гостей и uid здесь нет.
+ */
+export function partySummary(name, members, dishes) {
+  const owner = members.find((m) => m.role === "owner");
+  const ordered = [...dishes].sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0) || a.name.localeCompare(b.name, "ru"));
+  const seenDish = new Set();
+  const dishNames = [];
+  for (const d of ordered) {
+    const key = normalize(d.name);
+    if (key && !seenDish.has(key)) {
+      seenDish.add(key);
+      dishNames.push(d.name.trim());
+    }
+  }
+  return {
+    name: String(name),
+    owner: owner ? owner.nickname : "",
+    people: members.length,
+    dishes: dishes.length,
+    dishNames: dishNames.slice(0, SUMMARY_LIST_MAX),
+    allergies: uniqueSorted(members.flatMap((m) => m.allergies || [])).slice(0, SUMMARY_LIST_MAX),
+    avoids: uniqueSorted(members.flatMap((m) => m.avoids || [])).slice(0, SUMMARY_LIST_MAX),
+  };
+}
+
+const SUMMARY_KEYS = ["name", "owner", "people", "dishes", "dishNames", "allergies", "avoids"];
+
+/** Совпадают ли две сводки по содержимому (чтобы не писать в базу одно и то же). */
+export function sameSummary(a, b) {
+  if (!a || !b) return false;
+  return SUMMARY_KEYS.every((k) => JSON.stringify(a[k]) === JSON.stringify(b[k]));
+}

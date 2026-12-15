@@ -127,4 +127,16 @@ export async function joinAs(w, key, nickname, pid, profile = {}) {
   return page;
 }
 
+/** Добавить блюдо на вкладке «Меню». ingredients — массив строк. */
+export async function addDish(page, name, ingredients) {
+  await page.getByRole("button", { name: "Добавить блюдо" }).click();
+  await page.getByLabel("Название блюда").fill(name);
+  for (const t of ingredients) {
+    await page.getByLabel("Ингредиенты").fill(t);
+    await page.getByLabel("Ингредиенты").press("Enter");
+  }
+  await page.getByRole("button", { name: "Сохранить" }).click();
+  await page.getByRole("heading", { name, exact: true }).waitFor({ timeout: 8000 });
+}
+
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

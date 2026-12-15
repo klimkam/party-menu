@@ -204,3 +204,21 @@ function normalizeMember(m) {
 function normalizeDish(d) {
   return { id: d.id, name: String(d.name ?? ""), ownerId: d.ownerId, ingredients: asList(d.ingredients), createdAt: d.createdAt || 0 };
 }
+
+// ---------- блюда ----------
+
+/** Создаёт блюдо (без id) или правит название и ингредиенты (с id; автор не меняется). Возвращает id. */
+export async function saveDish(pid, user, dish) {
+  const data = { name: dish.name, ingredients: dish.ingredients };
+  if (dish.id) {
+    await updateDoc(doc(db, `parties/${pid}/dishes/${dish.id}`), data);
+    return dish.id;
+  }
+  const id = newId();
+  await setDoc(doc(db, `parties/${pid}/dishes/${id}`), { ...data, ownerId: user.uid, createdAt: Date.now() });
+  return id;
+}
+
+export function deleteDish(pid, id) {
+  return deleteDoc(doc(db, `parties/${pid}/dishes/${id}`));
+}

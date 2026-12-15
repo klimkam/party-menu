@@ -5,11 +5,12 @@ import { session } from "../session.js";
 import { navigate, back } from "../router.js";
 import { watchParty, leaveParty, deleteParty, forgetParty } from "../store.js";
 import { openInvite } from "./invite.js";
+import { renderMenu } from "./menu.js";
 
 const stub = (text) => (root) => root.append(h("div", { class: "empty" }, h("p", {}, text)));
 
 export const TABS = [
-  { key: "menu", label: "Меню", icon: "menu", render: stub("Здесь появится меню пати.") },
+  { key: "menu", label: "Меню", icon: "menu", render: renderMenu },
   { key: "guests", label: "Гости", icon: "guests", render: stub("Здесь появятся гости.") },
   { key: "shop", label: "Продукты", icon: "cart", render: stub("Здесь появится список продуктов.") },
 ];

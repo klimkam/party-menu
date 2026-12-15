@@ -6,7 +6,15 @@ const T = { timeout: 8000 };
 export const scenarios = {
   async "без конфига Firebase показывает подсказку и не ходит в Firebase"(w) {
     const page = await w.user("anya", "Аня");
-    await page.goto(`${w.base}/`); // без ?emulator — заглушечный конфиг
+    // В репозитории лежит настоящий конфиг, поэтому «пустой» подставляем сами, как в первой версии файла.
+    await page.route("**/js/firebase-config.js", (r) =>
+      r.fulfill({
+        contentType: "text/javascript; charset=utf-8",
+        body: `export const firebaseConfig = { apiKey: "YOUR_API_KEY", authDomain: "YOUR_PROJECT_ID.firebaseapp.com", projectId: "YOUR_PROJECT_ID", appId: "YOUR_APP_ID" };
+export function isConfigured() { return !Object.values(firebaseConfig).some((v) => String(v).startsWith("YOUR_")); }`,
+      }),
+    );
+    await page.goto(`${w.base}/`); // без ?emulator
     await page.getByText("Firebase не настроен").waitFor(T);
     assert.equal(await page.getByRole("button", { name: "Войти через Google" }).count(), 0);
   },

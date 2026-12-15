@@ -19,6 +19,14 @@ export const scenarios = {
     const mail = await anya.getByRole("link", { name: "Письмом" }).getAttribute("href");
     assert.ok(mail.startsWith("mailto:?subject="), mail);
     assert.ok(decodeURIComponent(mail).includes(url), "в письме должна быть ссылка");
+    assert.ok(decodeURIComponent(mail).includes(NAME), "в письме должно быть название пати");
+
+    // «Копировать приглашение» кладёт в буфер текст с названием пати и ссылкой, а не голую ссылку.
+    await anya.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: w.base });
+    await anya.getByRole("button", { name: "Копировать приглашение" }).click();
+    const copied = await anya.evaluate(() => navigator.clipboard.readText());
+    assert.ok(copied.includes(NAME), `в скопированном приглашении нет названия: ${copied}`);
+    assert.ok(copied.includes(url), "в скопированном приглашении нет ссылки");
     await anya.keyboard.press("Escape");
 
     // В списке название — текст, а не HTML.

@@ -1,0 +1,178 @@
+// Тесты правил Firestore. Запуск: npm run test:rules (поднимает эмулятор Firestore).
+import test, { before, after, beforeEach } from "node:test";
+import { readFileSync } from "node:fs";
+import {
+  initializeTestEnvironment,
+  assertSucceeds,
+  assertFails,
+} from "@firebase/rules-unit-testing";
+import {
+  doc,
+  collection,
+  getDoc,
+  getDocs,
+  setDoc,
+  updateDoc,
+  deleteDoc,
+  writeBatch,
+} from "firebase/firestore";
+
+let env;
+const P = "party1";
+const member = (uid, nickname, role) => ({ uid, nickname, allergies: [], avoids: [], role });
+
+before(async () => {
+  env = await initializeTestEnvironment({
+    projectId: "demo-party-menu",
+    firestore: { rules: readFileSync(new URL("../firestore.rules", import.meta.url), "utf8") },
+  });
+});
+after(async () => env.cleanup());
+
+beforeEach(async () => {
+  await env.clearFirestore();
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, `parties/${P}`), { name: "Новый год", ownerId: "O" });
+    await setDoc(doc(db, `parties/${P}/members/O`), member("O", "Оля", "owner"));
+    await setDoc(doc(db, `parties/${P}/members/G`), member("G", "Гена", "guest"));
+    await setDoc(doc(db, `parties/${P}/dishes/d1`), { name: "Плов", ownerId: "G", ingredients: ["лук"] });
+    await setDoc(doc(db, `parties/${P}/dishes/d2`), { name: "Салат", ownerId: "O", ingredients: ["огурец"] });
+    await setDoc(doc(db, "users/G"), { nickname: "Гена", allergies: [], avoids: [] });
+    await setDoc(doc(db, `users/G/parties/${P}`), { name: "Новый год", role: "guest" });
+  });
+});
+
+const as = (uid) => env.authenticatedContext(uid).firestore();
+const anon = () => env.unauthenticatedContext().firestore();
+
+test("аноним ничего не читает", async () => {
+  await assertFails(getDoc(doc(anon(), `parties/${P}`)));
+  await assertFails(getDoc(doc(anon(), "users/G")));
+});
+
+test("профиль читает и пишет только хозяин", async () => {
+  await assertSucceeds(getDoc(doc(as("G"), "users/G")));
+  await assertFails(getDoc(doc(as("X"), "users/G")));
+  await assertSucceeds(setDoc(doc(as("X"), "users/X"), { nickname: "Ксюша", allergies: ["арахис"], avoids: [] }));
+  await assertFails(setDoc(doc(as("X"), "users/G"), { nickname: "Взлом", allergies: [], avoids: [] }));
+});
+
+test("ник: пустой и длиннее 30 символов отклоняются", async () => {
+  await assertFails(setDoc(doc(as("G"), "users/G"), { nickname: "", allergies: [], avoids: [] }));
+  await assertFails(setDoc(doc(as("G"), "users/G"), { nickname: "я".repeat(31), allergies: [], avoids: [] }));
+  await assertSucceeds(setDoc(doc(as("G"), "users/G"), { nickname: "я".repeat(30), allergies: [], avoids: [] }));
+});
+
+test("чужак видит пати по id, но не список пати и не содержимое", async () => {
+  await assertSucceeds(getDoc(doc(as("X"), `parties/${P}`)));
+  await assertFails(getDocs(collection(as("X"), "parties")));
+  await assertFails(getDocs(collection(as("X"), `parties/${P}/dishes`)));
+  await assertFails(getDocs(collection(as("X"), `parties/${P}/members`)));
+});
+
+test("участник читает блюда и участников", async () => {
+  await assertSucceeds(getDocs(collection(as("G"), `parties/${P}/dishes`)));
+  await assertSucceeds(getDocs(collection(as("G"), `parties/${P}/members`)));
+});
+
+test("вход гостем: можно как guest, нельзя как owner", async () => {
+  await assertSucceeds(setDoc(doc(as("X"), `parties/${P}/members/X`), member("X", "Ксюша", "guest")));
+  await assertFails(setDoc(doc(as("Y"), `parties/${P}/members/Y`), member("Y", "Юра", "owner")));
+  await assertFails(setDoc(doc(as("Y"), `parties/${P}/members/Z`), member("Z", "Зина", "guest")));
+});
+
+test("забаненный не входит, кикнутый входит", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), `parties/${P}/bans/B`), { uid: "B", nickname: "Боря" });
+  });
+  await assertFails(setDoc(doc(as("B"), `parties/${P}/members/B`), member("B", "Боря", "guest")));
+  await assertSucceeds(setDoc(doc(as("K"), `parties/${P}/members/K`), member("K", "Кир", "guest")));
+});
+
+test("гость не меняет роль и чужой профиль, но правит свой", async () => {
+  await assertFails(updateDoc(doc(as("G"), `parties/${P}/members/G`), { role: "owner" }));
+  await assertSucceeds(updateDoc(doc(as("G"), `parties/${P}/members/G`), { nickname: "Геннадий" }));
+  await assertFails(updateDoc(doc(as("G"), `parties/${P}/members/O`), { nickname: "Взлом" }));
+});
+
+test("кик: владелец может, гость нет, себя владелец не кикает", async () => {
+  await assertFails(deleteDoc(doc(as("G"), `parties/${P}/members/O`)));
+  await assertFails(deleteDoc(doc(as("O"), `parties/${P}/members/O`)));
+  await assertSucceeds(deleteDoc(doc(as("O"), `parties/${P}/members/G`)));
+});
+
+test("гость может выйти сам", async () => {
+  await assertSucceeds(deleteDoc(doc(as("G"), `parties/${P}/members/G`)));
+});
+
+test("владелец удаляет пати вместе со своей записью одним batch", async () => {
+  const db = as("O");
+  const b = writeBatch(db);
+  b.delete(doc(db, `parties/${P}/members/O`));
+  b.delete(doc(db, `parties/${P}`));
+  await assertSucceeds(b.commit());
+});
+
+test("чужие блюда: гость не трогает, автор и владелец правят и удаляют", async () => {
+  await assertFails(updateDoc(doc(as("G"), `parties/${P}/dishes/d2`), { name: "Взлом" }));
+  await assertFails(deleteDoc(doc(as("G"), `parties/${P}/dishes/d2`)));
+  await assertSucceeds(updateDoc(doc(as("G"), `parties/${P}/dishes/d1`), { name: "Плов 2" }));
+  await assertSucceeds(updateDoc(doc(as("O"), `parties/${P}/dishes/d1`), { name: "Плов 3" }));
+  await assertSucceeds(deleteDoc(doc(as("O"), `parties/${P}/dishes/d1`)));
+});
+
+test("автор может удалить своё блюдо и после выхода из пати", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await deleteDoc(doc(ctx.firestore(), `parties/${P}/members/G`));
+  });
+  await assertSucceeds(deleteDoc(doc(as("G"), `parties/${P}/dishes/d1`)));
+});
+
+test("создание блюда: только от своего имени и в рамках лимитов", async () => {
+  const ok = { name: "Суп", ownerId: "G", ingredients: ["вода"] };
+  await assertSucceeds(setDoc(doc(as("G"), `parties/${P}/dishes/n1`), ok));
+  await assertFails(setDoc(doc(as("G"), `parties/${P}/dishes/n2`), { ...ok, ownerId: "O" }));
+  await assertFails(setDoc(doc(as("X"), `parties/${P}/dishes/n3`), { ...ok, ownerId: "X" }));
+  await assertFails(setDoc(doc(as("G"), `parties/${P}/dishes/n4`), { ...ok, name: "" }));
+  await assertFails(setDoc(doc(as("G"), `parties/${P}/dishes/n5`), { ...ok, ingredients: Array(61).fill("х") }));
+  await assertSucceeds(setDoc(doc(as("G"), `parties/${P}/dishes/n6`), { ...ok, ingredients: Array(60).fill("х") }));
+});
+
+test("отметки «принесу»: только свои; владелец может удалить чужие", async () => {
+  await assertSucceeds(setDoc(doc(as("G"), `parties/${P}/claims/G`), { items: ["лук"] }));
+  await assertFails(setDoc(doc(as("G"), `parties/${P}/claims/O`), { items: ["лук"] }));
+  await assertFails(setDoc(doc(as("X"), `parties/${P}/claims/X`), { items: ["лук"] }));
+  await assertSucceeds(deleteDoc(doc(as("O"), `parties/${P}/claims/G`)));
+});
+
+test("баны: пишет владелец; читает владелец и сам забаненный", async () => {
+  await assertSucceeds(setDoc(doc(as("O"), `parties/${P}/bans/B`), { uid: "B", nickname: "Боря" }));
+  await assertFails(setDoc(doc(as("G"), `parties/${P}/bans/Z`), { uid: "Z", nickname: "Зина" }));
+  await assertSucceeds(getDoc(doc(as("B"), `parties/${P}/bans/B`)));
+  await assertFails(getDoc(doc(as("G"), `parties/${P}/bans/B`)));
+  await assertSucceeds(getDoc(doc(as("O"), `parties/${P}/bans/B`)));
+});
+
+test("«мои пати»: хозяин пишет и удаляет, владелец пати чистит у кикнутого", async () => {
+  await assertSucceeds(setDoc(doc(as("X"), `users/X/parties/${P}`), { name: "Новый год", role: "guest" }));
+  await assertFails(setDoc(doc(as("X"), `users/G/parties/other`), { name: "Чужое", role: "guest" }));
+  await assertFails(deleteDoc(doc(as("X"), `users/G/parties/${P}`)));
+  await assertSucceeds(deleteDoc(doc(as("O"), `users/G/parties/${P}`)));
+});
+
+test("создание пати: владелец и запись владельца в одном batch", async () => {
+  const db = as("X");
+  const b = writeBatch(db);
+  b.set(doc(db, "parties/new1"), { name: "Мой ДР", ownerId: "X" });
+  b.set(doc(db, "parties/new1/members/X"), member("X", "Ксюша", "owner"));
+  await assertSucceeds(b.commit());
+  await assertFails(setDoc(doc(as("X"), "parties/new2"), { name: "Чужое", ownerId: "O" }));
+  await assertFails(setDoc(doc(as("X"), "parties/new3"), { name: "", ownerId: "X" }));
+});
+
+test("править и удалять пати может только владелец", async () => {
+  await assertFails(updateDoc(doc(as("G"), `parties/${P}`), { name: "Взлом" }));
+  await assertSucceeds(updateDoc(doc(as("O"), `parties/${P}`), { name: "Новое имя" }));
+  await assertFails(deleteDoc(doc(as("G"), `parties/${P}`)));
+});

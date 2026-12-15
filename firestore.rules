@@ -1,9 +1,168 @@
 rules_version = '2';
-// Заглушка: всё запрещено. Настоящие правила — в Task 3.
+
+// Модель доступа:
+//  - id пати случайный и служит секретом приглашения: прочитать саму пати по id может любой вошедший
+//    (чтобы показать название на экране «Присоединиться»), но перечислить пати нельзя.
+//  - содержимое пати (участники, блюда, отметки) видят только участники.
+//  - организатор (parties/{pid}.ownerId) правит и удаляет любые блюда, кикает и банит.
 service cloud.firestore {
   match /databases/{database}/documents {
-    match /{document=**} {
-      allow read, write: if false;
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function me() {
+      return request.auth.uid;
+    }
+
+    function partyPath(pid) {
+      return /databases/$(database)/documents/parties/$(pid);
+    }
+
+    function memberPath(pid, u) {
+      return /databases/$(database)/documents/parties/$(pid)/members/$(u);
+    }
+
+    function banPath(pid, u) {
+      return /databases/$(database)/documents/parties/$(pid)/bans/$(u);
+    }
+
+    function isMember(pid) {
+      return signedIn() && exists(memberPath(pid, me()));
+    }
+
+    function isPartyOwner(pid) {
+      return signedIn() && get(partyPath(pid)).data.ownerId == me();
+    }
+
+    function validName(v, max) {
+      return v is string && v.size() > 0 && v.size() <= max;
+    }
+
+    function validList(v, max) {
+      return v is list && v.size() <= max;
+    }
+
+    function validProfileData(d) {
+      return d.keys().hasAll(['nickname', 'allergies', 'avoids'])
+        && validName(d.nickname, 30)
+        && validList(d.allergies, 40)
+        && validList(d.avoids, 40);
+    }
+
+    function profileKeysOnly(d) {
+      return d.keys().hasOnly(['nickname', 'allergies', 'avoids']);
+    }
+
+    function validMemberData(d, u) {
+      return d.keys().hasOnly(['uid', 'nickname', 'allergies', 'avoids', 'role'])
+        && d.keys().hasAll(['uid', 'nickname', 'allergies', 'avoids', 'role'])
+        && d.uid == u
+        && validProfileData(d)
+        && d.role in ['owner', 'guest'];
+    }
+
+    function validDishData(d) {
+      return d.keys().hasAll(['name', 'ownerId', 'ingredients'])
+        && d.keys().hasOnly(['name', 'ownerId', 'ingredients', 'createdAt'])
+        && validName(d.name, 80)
+        && d.ownerId is string
+        && validList(d.ingredients, 60);
+    }
+
+    // ---------- профиль пользователя ----------
+    match /users/{userId} {
+      allow read: if signedIn() && me() == userId;
+      allow create, update: if signedIn() && me() == userId
+        && profileKeysOnly(request.resource.data)
+        && validProfileData(request.resource.data);
+      allow delete: if false;
+
+      // «Мои пати»
+      match /parties/{pid} {
+        allow read: if signedIn() && me() == userId;
+        allow create, update: if signedIn() && me() == userId
+          && request.resource.data.keys().hasOnly(['name', 'role'])
+          && validName(request.resource.data.name, 80)
+          && request.resource.data.role in ['owner', 'guest'];
+        // сам пользователь или организатор пати (убрать запись у кикнутого)
+        allow delete: if signedIn() && (me() == userId || isPartyOwner(pid));
+      }
+    }
+
+    // ---------- пати ----------
+    match /parties/{pid} {
+      allow get: if signedIn();
+      allow list: if false;
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['name', 'ownerId'])
+        && request.resource.data.ownerId == me()
+        && validName(request.resource.data.name, 80);
+      allow update: if signedIn()
+        && resource.data.ownerId == me()
+        && request.resource.data.keys().hasOnly(['name', 'ownerId'])
+        && request.resource.data.ownerId == resource.data.ownerId
+        && validName(request.resource.data.name, 80);
+      allow delete: if signedIn() && resource.data.ownerId == me();
+
+      match /members/{memberId} {
+        allow read: if isMember(pid);
+
+        // Вход гостем (пати существует, не забанен) или запись владельца при создании пати.
+        // getAfter: в batch создания пати документ пати ещё не существует «до» записи.
+        allow create: if signedIn()
+          && memberId == me()
+          && validMemberData(request.resource.data, memberId)
+          && !exists(banPath(pid, me()))
+          && (
+            (request.resource.data.role == 'guest' && exists(partyPath(pid)))
+            || (request.resource.data.role == 'owner' && getAfter(partyPath(pid)).data.ownerId == me())
+          );
+
+        // Свою запись можно править, но не роль.
+        allow update: if signedIn()
+          && memberId == me()
+          && validMemberData(request.resource.data, memberId)
+          && request.resource.data.role == resource.data.role;
+
+        // Выйти (гость), кикнуть (организатор), либо организатор уходит вместе с удалением пати.
+        allow delete: if signedIn() && (
+          (memberId == me() && resource.data.role != 'owner')
+          || (memberId != me() && isPartyOwner(pid))
+          || (memberId == me() && resource.data.role == 'owner' && !existsAfter(partyPath(pid)))
+        );
+      }
+
+      match /dishes/{dishId} {
+        allow read: if isMember(pid);
+        allow create: if isMember(pid)
+          && request.resource.data.ownerId == me()
+          && validDishData(request.resource.data);
+        allow update: if signedIn()
+          && ((resource.data.ownerId == me() && isMember(pid)) || isPartyOwner(pid))
+          && request.resource.data.ownerId == resource.data.ownerId
+          && validDishData(request.resource.data);
+        // Без проверки членства: уходящий участник убирает свои блюда в том же batch.
+        allow delete: if signedIn() && (resource.data.ownerId == me() || isPartyOwner(pid));
+      }
+
+      match /claims/{claimUid} {
+        allow read: if isMember(pid);
+        allow create, update: if isMember(pid)
+          && claimUid == me()
+          && request.resource.data.keys().hasOnly(['items'])
+          && validList(request.resource.data.items, 400);
+        allow delete: if signedIn() && (claimUid == me() || isPartyOwner(pid));
+      }
+
+      match /bans/{banUid} {
+        allow read: if signedIn() && (banUid == me() || isPartyOwner(pid));
+        allow create, update: if isPartyOwner(pid)
+          && request.resource.data.keys().hasOnly(['uid', 'nickname'])
+          && request.resource.data.uid == banUid;
+        allow delete: if isPartyOwner(pid);
+      }
     }
   }
 }

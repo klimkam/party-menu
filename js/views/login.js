@@ -1,5 +1,5 @@
 import { h } from "../ui.js";
-import { signInWithGoogle } from "../firebase.js";
+import { signInWithGoogle, preloadGoogleSignIn } from "../firebase.js";
 import { currentPath } from "../router.js";
 import { getPartySummary } from "../store.js";
 import { plural } from "../logic.js";
@@ -55,6 +55,7 @@ function inviteTicket(sum) {
 }
 
 export function loginView(root) {
+  preloadGoogleSignIn();
   // Пришли по ссылке-приглашению: вместо примера показываем билет этой пати (пока грузится — пусто, без «мигания» примера).
   const invite = /^\/join\/([^/]+)$/.exec(currentPath());
   const slot = h("div", { class: "demo-slot" });

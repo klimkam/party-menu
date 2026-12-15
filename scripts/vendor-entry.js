@@ -4,6 +4,7 @@ export {
   getAuth,
   GoogleAuthProvider,
   signInWithPopup,
+  signInWithCredential,
   onAuthStateChanged,
   signOut,
   connectAuthEmulator,

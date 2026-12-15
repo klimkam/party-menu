@@ -136,23 +136,42 @@ export const getAuth = () => ({
     return currentUser;
   },
 });
-export class GoogleAuthProvider {}
+export class GoogleAuthProvider {
+  static credential(idToken, accessToken) {
+    return { idToken, accessToken };
+  }
+}
 export function onAuthStateChanged(auth, cb) {
   authCbs.add(cb);
   queueMicrotask(() => cb(currentUser));
   return () => authCbs.delete(cb);
 }
+function loginAs(u) {
+  currentUser = { uid: u.uid, displayName: u.name, email: `${u.uid}@example.com` };
+  localStorage.setItem("fake-user", JSON.stringify(currentUser));
+  emit();
+  return { user: currentUser };
+}
 export async function signInWithPopup() {
+  window.__POPUP_CALLS = (window.__POPUP_CALLS || 0) + 1; // тесты проверяют, ходит ли вход через окно Firebase
   const u = window.__TEST_USER;
   if (!u) {
     const e = new Error("popup closed");
     e.code = "auth/popup-closed-by-user";
     throw e;
   }
-  currentUser = { uid: u.uid, displayName: u.name, email: `${u.uid}@example.com` };
-  localStorage.setItem("fake-user", JSON.stringify(currentUser));
-  emit();
-  return { user: currentUser };
+  return loginAs(u);
+}
+// Вход по токену Google (access_token, который выдал Google Identity Services); токен тестовой заглушки: fake-access-<uid>.
+export async function signInWithCredential(auth, cred) {
+  const m = /^fake-access-(.+)$/.exec((cred && cred.accessToken) || "");
+  if (!m) {
+    const e = new Error("bad credential");
+    e.code = "auth/invalid-credential";
+    throw e;
+  }
+  const u = window.__TEST_USER && window.__TEST_USER.uid === m[1] ? window.__TEST_USER : { uid: m[1], name: m[1] };
+  return loginAs(u);
 }
 export async function signOut() {
   currentUser = null;

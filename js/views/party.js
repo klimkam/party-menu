@@ -6,12 +6,13 @@ import { navigate, back } from "../router.js";
 import { watchParty, leaveParty, deleteParty, forgetParty } from "../store.js";
 import { openInvite } from "./invite.js";
 import { renderMenu } from "./menu.js";
+import { renderGuests } from "./guests.js";
 
 const stub = (text) => (root) => root.append(h("div", { class: "empty" }, h("p", {}, text)));
 
 export const TABS = [
   { key: "menu", label: "Меню", icon: "menu", render: renderMenu },
-  { key: "guests", label: "Гости", icon: "guests", render: stub("Здесь появятся гости.") },
+  { key: "guests", label: "Гости", icon: "guests", render: renderGuests },
   { key: "shop", label: "Продукты", icon: "cart", render: stub("Здесь появится список продуктов.") },
 ];
 
@@ -27,7 +28,7 @@ function acquire(pid, uid) {
   s = {
     pid,
     denied: false,
-    state: { party: null, members: [], dishes: [], claims: {} },
+    state: { party: null, members: [], dishes: [], claims: {}, bans: [] },
     loaded: new Set(),
     listeners: new Set(),
     timer: 0,
@@ -42,6 +43,7 @@ function acquire(pid, uid) {
     onMembers: (v) => update("members", v),
     onDishes: (v) => update("dishes", v),
     onClaims: (v) => update("claims", v),
+    onBans: (v) => update("bans", v),
     onDenied: () => {
       s.denied = true;
       s.listeners.forEach((fn) => fn());
@@ -113,10 +115,10 @@ export function partyView(root, { id, tab }) {
       root.replaceChildren(h("main", { class: "screen", "aria-busy": "true" }, h("p", { class: "muted" }, "Загрузка…")));
       return;
     }
-    const { party, members, dishes, claims } = s.state;
+    const { party, members, dishes, claims, bans } = s.state;
     const isOwner = party.ownerId === uid;
     const sorted = [...members].sort((a, b) => (a.role === b.role ? a.nickname.localeCompare(b.nickname, "ru") : a.role === "owner" ? -1 : 1));
-    const ctx = { pid: id, me: { uid, nickname: session.profile.nickname }, isOwner, party, members: sorted, dishes, claims };
+    const ctx = { pid: id, me: { uid, nickname: session.profile.nickname }, isOwner, party, members: sorted, dishes, claims, bans };
 
     const content = h("div", { class: "tab-content stack", "data-tab": current.key });
     current.render(content, ctx);

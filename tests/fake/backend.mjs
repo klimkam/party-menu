@@ -31,6 +31,11 @@ export class FakeBackend {
       if (path === `parties/${m[1]}/members/${uid}`) return true; // своя запись читается всегда
       return this.docs.has(`parties/${m[1]}/members/${uid}`);
     }
+    const bn = /^parties\/([^/]+)\/bans\/([^/]+)/.exec(path);
+    if (bn) {
+      const party = this.docs.get(`parties/${bn[1]}`);
+      return bn[2] === uid || (party && party.ownerId === uid);
+    }
     const u = /^users\/([^/]+)/.exec(path);
     if (u) return u[1] === uid;
     return true;

@@ -279,3 +279,19 @@ button.chip:active { transform: translate(1px, 1px); }
 .people li { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 .people strong { font-weight: 800; }
 .sheet .label { font-weight: 800; margin-bottom: 8px; }
+
+/* ---------- гости ---------- */
+.guests { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.guest {
+  display: flex; flex-direction: column; gap: 10px; padding: 14px;
+  background: var(--surface); border: var(--line); border-radius: var(--radius);
+}
+.guest .name { overflow-wrap: anywhere; }
+.guest .terms { display: flex; flex-direction: column; gap: 6px; }
+.guest .chip { cursor: default; font-size: 13px; padding: 3px 10px; }
+.avatar {
+  flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%;
+  border: var(--line); background: var(--mint); font: 700 16px/1 var(--font-display); text-transform: uppercase;
+}
+.guests li:nth-child(3n + 2) .avatar { background: var(--lilac); }
+.guests li:nth-child(3n) .avatar { background: var(--sky); }

@@ -168,7 +168,8 @@ export function watchMyParties(uid, cb, onRemoved) {
 
 /**
  * Подписка на всё содержимое пати. Когда пати удалена или нас убрали — onDenied() (один раз).
- * handlers: onParty({id, name, ownerId}), onMembers(Member[]), onDishes(Dish[]), onClaims({uid: ключи[]}), onDenied().
+ * handlers: onParty({id, name, ownerId}), onMembers(Member[]), onDishes(Dish[]), onClaims({uid: ключи[]}),
+ * onBans([{uid, nickname}]) (непустой только у организатора), onDenied().
  */
 export function watchParty(pid, uid, handlers) {
   const unsubs = [];
@@ -187,6 +188,14 @@ export function watchParty(pid, uid, handlers) {
   unsubs.push(onSnapshot(doc(db, `parties/${pid}/members/${uid}`), (s) => !s.exists() && deny(), deny));
   unsubs.push(onSnapshot(collection(db, `parties/${pid}/members`), (s) => handlers.onMembers(list(s).map(normalizeMember)), deny));
   unsubs.push(onSnapshot(collection(db, `parties/${pid}/dishes`), (s) => handlers.onDishes(list(s).map(normalizeDish)), deny));
+  // Баны видит только организатор; у остальных чтение отклоняется — это не «нас убрали».
+  unsubs.push(
+    onSnapshot(
+      collection(db, `parties/${pid}/bans`),
+      (s) => handlers.onBans && handlers.onBans(list(s).map((b) => ({ uid: b.id, nickname: String(b.nickname ?? "") }))),
+      () => handlers.onBans && handlers.onBans([]),
+    ),
+  );
   unsubs.push(
     onSnapshot(
       collection(db, `parties/${pid}/claims`),
@@ -221,4 +230,32 @@ export async function saveDish(pid, user, dish) {
 
 export function deleteDish(pid, id) {
   return deleteDoc(doc(db, `parties/${pid}/dishes/${id}`));
+}
+
+// ---------- модерация (организатор) ----------
+
+// Участник уходит вместе со своими блюдами и отметками; запись члена и «Мои пати» удаляются последними.
+async function removeMember(pid, uid, firstOps = []) {
+  const dishes = await getDocs(query(collection(db, `parties/${pid}/dishes`), where("ownerId", "==", uid)));
+  await commitChunked([
+    ...firstOps,
+    ...dishes.docs.map((d) => (b) => b.delete(d.ref)),
+    (b) => b.delete(doc(db, `parties/${pid}/claims/${uid}`)),
+    (b) => b.delete(doc(db, `parties/${pid}/members/${uid}`)),
+    (b) => b.delete(doc(db, `users/${uid}/parties/${pid}`)),
+  ]);
+}
+
+/** Кик: человек может вернуться по ссылке. */
+export function kickMember(pid, uid) {
+  return removeMember(pid, uid);
+}
+
+/** Бан: сначала запись о бане, затем то же, что при кике; по ссылке вернуться нельзя. */
+export function banMember(pid, member) {
+  return removeMember(pid, member.uid, [(b) => b.set(doc(db, `parties/${pid}/bans/${member.uid}`), { uid: member.uid, nickname: member.nickname })]);
+}
+
+export function unbanMember(pid, uid) {
+  return deleteDoc(doc(db, `parties/${pid}/bans/${uid}`));
 }
